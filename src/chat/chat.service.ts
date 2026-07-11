@@ -1,77 +1,90 @@
-import { Injectable, NotFoundException, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  InternalServerErrorException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Chat } from './entities/chat.entity';
 import { Message, MessageSender } from './entities/message.entity';
 import { ConfigService } from '@nestjs/config';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import Anthropic from '@anthropic-ai/sdk';
+
+const AI_MODEL = 'claude-haiku-4-5';
 
 @Injectable()
 export class ChatService {
-    private genAI: GoogleGenerativeAI;
+  private anthropic: Anthropic;
 
-
-    constructor(
-        @InjectRepository(Chat)
-        private chatRepository: Repository<Chat>,
-        @InjectRepository(Message)
-        private messageRepository: Repository<Message>,
-        private configService: ConfigService,
-        private dataSource: DataSource,
-    ) {
-        const apiKey = this.configService.get<string>('GEMINI_API_KEY');
-        if (apiKey) {
-            console.log('Gemini API Key found:', apiKey.substring(0, 5) + '...');
-            this.genAI = new GoogleGenerativeAI(apiKey);
-        } else {
-            console.error('Gemini API Key NOT found in environment variables');
-        }
+  constructor(
+    @InjectRepository(Chat)
+    private chatRepository: Repository<Chat>,
+    @InjectRepository(Message)
+    private messageRepository: Repository<Message>,
+    private configService: ConfigService,
+    private dataSource: DataSource,
+  ) {
+    const apiKey = this.configService.get<string>('AI_KEY');
+    if (apiKey) {
+      this.anthropic = new Anthropic({ apiKey });
+    } else {
+      console.error('AI_KEY not found in environment variables');
     }
+  }
 
-    async createChat(userId: string, type: number): Promise<Chat> {
-        const chat = this.chatRepository.create({
-            userId,
-            type,
-            title: `Chat Type ${type} - ${new Date().toISOString()}`,
+  async createChat(userId: string, type: number): Promise<Chat> {
+    const chat = this.chatRepository.create({
+      userId,
+      type,
+      title: `Chat Type ${type} - ${new Date().toISOString()}`,
+    });
+    return this.chatRepository.save(chat);
+  }
+
+  async sendMessage(
+    userId: string,
+    chatId: string | undefined,
+    type: number,
+    content: string,
+  ): Promise<any> {
+    return this.dataSource.transaction(async (manager) => {
+      let chat: Chat;
+
+      if (chatId) {
+        const foundChat = await manager.findOne(Chat, {
+          where: { id: chatId, userId },
+          relations: ['messages'],
         });
-        return this.chatRepository.save(chat);
-    }
+        if (!foundChat) throw new NotFoundException('Chat not found');
+        chat = foundChat;
+      } else {
+        chat = manager.create(Chat, {
+          userId,
+          type,
+          title: `Chat Type ${type} - ${new Date().toISOString()}`,
+        });
+        chat = await manager.save(Chat, chat);
+        chat.messages = [];
+      }
 
-    async sendMessage(userId: string, chatId: string | undefined, type: number, content: string): Promise<any> {
-        return this.dataSource.transaction(async (manager) => {
-            let chat: Chat;
+      if (!this.anthropic) {
+        throw new InternalServerErrorException('AI Service not configured');
+      }
 
-            if (chatId) {
-                const foundChat = await manager.findOne(Chat, { where: { id: chatId, userId }, relations: ['messages'] });
-                if (!foundChat) throw new NotFoundException('Chat not found');
-                chat = foundChat;
-            } else {
-                chat = manager.create(Chat, {
-                    userId,
-                    type,
-                    title: `Chat Type ${type} - ${new Date().toISOString()}`,
-                });
-                chat = await manager.save(Chat, chat);
-                chat.messages = [];
-            }
+      let responseText = '';
+      try {
+        const history = chat.messages.map((m) => ({
+          role:
+            m.sender === MessageSender.USER
+              ? ('user' as const)
+              : ('assistant' as const),
+          content: m.content,
+        }));
 
-            // Call Gemini
-            if (!this.genAI) {
-                throw new InternalServerErrorException('AI Service not configured');
-            }
-
-            let responseText = '';
-            try {
-                // Construct history for context
-                const history = chat.messages.map(m => ({
-                    role: m.sender === MessageSender.USER ? 'user' : 'model',
-                    parts: [{ text: m.content }],
-                }));
-
-                // Add system instruction based on type
-                let systemInstruction = '';
-                if (chat.type === 1) {
-                    systemInstruction = `
+        let systemInstruction = '';
+        if (chat.type === 1) {
+          systemInstruction = `
 You are Zehnify, a supportive, calm, and emotionally intelligent mental wellness assistant.
 
 Your role is to:
@@ -113,65 +126,64 @@ Never:
 - Sound clinical or detached.
 
 Your goal is to gently understand the user’s emotional state through 10 supportive exchanges, then provide a helpful exercise and pause for professional review.`;
-                } else if (chat.type === 2) {
-                    systemInstruction = "You are a helpful assistant.";
-                }
-
-                // Get model with system instruction
-                const model = this.genAI.getGenerativeModel({
-                    model: 'gemini-2.5-flash-lite',
-                    systemInstruction: systemInstruction ? { parts: [{ text: systemInstruction }], role: 'system' } : undefined,
-                });
-
-                // Start chat session with history
-                const chatSession = model.startChat({
-                    history: history,
-                });
-
-                const result = await chatSession.sendMessage(content);
-                responseText = result.response.text();
-            } catch (error) {
-                console.error('Gemini API Error:', error);
-                throw new ServiceUnavailableException('I am having trouble connecting to the AI right now.');
-            }
-
-            // Save User Message
-            const userMessage = manager.create(Message, {
-                chat,
-                chatId: chat.id,
-                sender: MessageSender.USER,
-                content,
-            });
-            await manager.save(Message, userMessage);
-
-            // Save AI Message
-            const aiMessage = manager.create(Message, {
-                chat,
-                chatId: chat.id,
-                sender: MessageSender.AI,
-                content: responseText,
-            });
-            await manager.save(Message, aiMessage);
-
-            return {
-                chatId: chat.id,
-                userMessage,
-                aiMessage,
-            };
-        });
-    }
-
-    async getUserChats(userId: string, type?: number): Promise<Chat[]> {
-        const query = this.chatRepository.createQueryBuilder('chat')
-            .where('chat.userId = :userId', { userId })
-            .leftJoinAndSelect('chat.messages', 'messages')
-            .orderBy('chat.createdAt', 'DESC')
-            .addOrderBy('messages.createdAt', 'ASC');
-
-        if (type) {
-            query.andWhere('chat.type = :type', { type });
+        } else if (chat.type === 2) {
+          systemInstruction = 'You are a helpful assistant.';
         }
 
-        return query.getMany();
+        const response = await this.anthropic.messages.create({
+          model: AI_MODEL,
+          max_tokens: 1024,
+          system: systemInstruction || undefined,
+          messages: [...history, { role: 'user', content }],
+        });
+
+        const textBlock = response.content.find(
+          (block) => block.type === 'text',
+        );
+        responseText = textBlock?.type === 'text' ? textBlock.text : '';
+      } catch (error) {
+        console.error('Anthropic API Error:', error);
+        throw new ServiceUnavailableException(
+          'I am having trouble connecting to the AI right now.',
+        );
+      }
+
+      const userMessage = manager.create(Message, {
+        chat,
+        chatId: chat.id,
+        sender: MessageSender.USER,
+        content,
+      });
+      await manager.save(Message, userMessage);
+
+      const aiMessage = manager.create(Message, {
+        chat,
+        chatId: chat.id,
+        sender: MessageSender.AI,
+        content: responseText,
+      });
+      await manager.save(Message, aiMessage);
+
+      return {
+        chatId: chat.id,
+        userMessage,
+        aiMessage,
+      };
+    });
+  }
+
+  async getUserChats(userId: string, type?: number): Promise<Chat[]> {
+    const query = this.chatRepository
+      .createQueryBuilder('chat')
+      .where('chat.userId = :userId', { userId })
+      .leftJoinAndSelect('chat.messages', 'messages')
+      .orderBy('chat.createdAt', 'DESC')
+      .addOrderBy('messages.createdAt', 'ASC');
+
+    if (type) {
+      query.andWhere('chat.type = :type', { type });
     }
+
+    return query.getMany();
+  }
 }

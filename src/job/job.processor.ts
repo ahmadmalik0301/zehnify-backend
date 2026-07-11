@@ -7,7 +7,7 @@ import * as nodemailer from 'nodemailer';
 @Processor('email-queue')
 export class EmailProcessor extends WorkerHost {
     private readonly logger = new Logger(EmailProcessor.name);
-    private transporter: any;
+    private transporter: nodemailer.Transporter;
 
     constructor(private configService: ConfigService) {
         super();
@@ -24,14 +24,24 @@ export class EmailProcessor extends WorkerHost {
     async process(job: Job<any, any, string>): Promise<any> {
         this.logger.debug(`Processing job ${job.id} of type ${job.name}`);
 
-        await this.sendEmail(job.data.to, job.data.subject, job.data.body);
+        await this.sendEmail(
+            job.data.to,
+            job.data.subject,
+            job.data.html,
+            job.data.body,
+        );
 
         this.logger.debug(`Email sent to ${job.data.to}`);
         return {};
     }
 
-    private async sendEmail(to: string, subject: string, body: string) {
-        const html = `
+    private async sendEmail(
+        to: string,
+        subject: string,
+        html?: string,
+        body?: string,
+    ) {
+        const emailHtml = html ?? `
             <!DOCTYPE html>
             <html>
             <head>
@@ -48,11 +58,10 @@ export class EmailProcessor extends WorkerHost {
             <body>
                 <div class="container">
                     <div class="header">
-                        <h1>Welcome to Zehnify!</h1>
+                        <h1>Zehnify</h1>
                     </div>
                     <div class="content">
-                        <p>${body}</p>
-                        <a href="https://zehnify.com" class="button">Get Started</a>
+                        <p>${body ?? ''}</p>
                     </div>
                     <div class="footer">
                         <p>&copy; ${new Date().getFullYear()} Zehnify. All rights reserved.</p>
@@ -66,7 +75,7 @@ export class EmailProcessor extends WorkerHost {
             from: this.configService.get<string>('MAIL_FROM') || '"Zehnify" <no-reply@zehnify.com>',
             to,
             subject,
-            html,
+            html: emailHtml,
         });
     }
 }

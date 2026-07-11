@@ -32,15 +32,11 @@ export class AuthService {
             dateOfBirth: dto.dateOfBirth,
         });
 
-        // // Send Welcome Email
-        // await this.jobService.sendEmail(
-        //     newUser.email,
-        //     'Welcome to Zehnify!',
-        //     `Hi ${newUser.firstName}, welcome to Zehnify! We are excited to have you on board.`
-        // );
-
         const tokens = await this.getTokens(newUser.id, newUser.email, newUser.role);
         await this.updateRtHash(newUser.id, tokens.refresh_token);
+
+        await this.queueWelcomeEmail(newUser.email, newUser.firstName);
+
         return {
             access_token: tokens.access_token,
             refresh_token: tokens.refresh_token,
@@ -113,12 +109,7 @@ export class AuthService {
                 role: UserRole.USER, // Default role
             });
 
-            // // Send Welcome Email
-            // await this.jobService.sendEmail(
-            //     user.email,
-            //     'Welcome to Zehnify!',
-            //     `Hi ${user.firstName}, welcome to Zehnify! We are excited to have you on board.`
-            // );
+            await this.queueWelcomeEmail(user.email, user.firstName);
         }
 
         const tokens = await this.getTokens(user.id, user.email, user.role);
@@ -138,6 +129,16 @@ export class AuthService {
 
     hashData(data: string) {
         return bcrypt.hash(data, 10);
+    }
+
+    private async queueWelcomeEmail(email: string, firstName: string) {
+        const frontendUrl = this.configService.get<string>('FRONTEND_URL') || 'http://localhost:5173';
+
+        try {
+            await this.jobService.sendWelcomeEmail(email, firstName, frontendUrl);
+        } catch (error) {
+            console.error('Failed to queue welcome email:', error);
+        }
     }
 
     async getTokens(userId: string, email: string, role: string): Promise<Tokens> {

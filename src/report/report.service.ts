@@ -1,32 +1,32 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
 import { ChatService } from '../chat/chat.service';
 import { ConfigService } from '@nestjs/config';
-import { GoogleGenerativeAI } from '@google/generative-ai';
+import Anthropic from '@anthropic-ai/sdk';
 const PDFDocument = require('pdfkit');
+
+const AI_MODEL = 'claude-haiku-4-5';
 
 @Injectable()
 export class ReportService {
-    private genAI: GoogleGenerativeAI;
+    private anthropic: Anthropic;
 
     constructor(
         private chatService: ChatService,
         private configService: ConfigService
     ) {
-        const apiKey = this.configService.get<string>('GEMINI_API_KEY');
+        const apiKey = this.configService.get<string>('AI_KEY');
         if (apiKey) {
-            this.genAI = new GoogleGenerativeAI(apiKey);
+            this.anthropic = new Anthropic({ apiKey });
         }
     }
 
     async generateReport(userId: string): Promise<{ report: string }> {
-        // Fetch all chats of type 1 (Therapist/Analysis chats)
         const chats = await this.chatService.getUserChats(userId, 1);
 
         if (!chats || chats.length === 0) {
             throw new InternalServerErrorException('No relevant chat history found to generate a report.');
         }
 
-        // Aggregate all messages into a single text block
         let fullTranscript = '';
         chats.forEach(chat => {
             chat.messages.forEach(msg => {
@@ -40,14 +40,11 @@ export class ReportService {
             throw new InternalServerErrorException('Chat history is empty.');
         }
 
-        // Generate Report using Gemini
-        if (!this.genAI) {
+        if (!this.anthropic) {
             throw new InternalServerErrorException('AI Service not configured');
         }
 
         try {
-            const model = this.genAI.getGenerativeModel({ model: 'gemini-2.5-flash-lite' });
-
             const prompt = `
             You are a professional senior clinical psychiatrist. Review the following conversation transcript between a patient and an AI therapist.
             
@@ -65,8 +62,14 @@ export class ReportService {
             ${fullTranscript}
             `;
 
-            const result = await model.generateContent(prompt);
-            const report = result.response.text();
+            const response = await this.anthropic.messages.create({
+                model: AI_MODEL,
+                max_tokens: 4096,
+                messages: [{ role: 'user', content: prompt }],
+            });
+
+            const textBlock = response.content.find(block => block.type === 'text');
+            const report = textBlock?.type === 'text' ? textBlock.text : '';
 
             return { report };
         } catch (error) {
@@ -83,14 +86,12 @@ export class ReportService {
 
         parts.forEach((part, index) => {
             if (index % 2 === 1) {
-                // Bold part
                 doc.font('Helvetica-Bold').fontSize(fontSize).text(part, {
                     continued: index !== parts.length - 1,
                     align,
                     lineGap
                 });
             } else {
-                // Regular part
                 doc.font('Helvetica').fontSize(fontSize).text(part, {
                     continued: index !== parts.length - 1,
                     align,
@@ -99,7 +100,6 @@ export class ReportService {
             }
         });
 
-        // Finalize the line if not continued elsewhere
         if (!options.continued) {
             doc.text('', { continued: false });
         }
@@ -125,7 +125,6 @@ export class ReportService {
             const primaryColor = '#2c3e50';
             const secondaryColor = '#2980b9';
 
-            // --- Header Section ---
             doc.fillColor(primaryColor)
                 .font('Helvetica-Bold')
                 .fontSize(22)
@@ -148,7 +147,6 @@ export class ReportService {
 
             doc.moveDown(1.5);
 
-            // --- Report body parsing ---
             const lines = report.split('\n');
 
             lines.forEach(line => {
@@ -158,7 +156,6 @@ export class ReportService {
                     return;
                 }
 
-                // Check for Headings
                 if (cleanLine.startsWith('## ') || cleanLine.startsWith('### ')) {
                     const heading = cleanLine.replace(/#+\s*/, '').toUpperCase();
                     doc.moveDown(0.8);
@@ -167,7 +164,6 @@ export class ReportService {
                         .fontSize(14)
                         .text(heading);
 
-                    // Add a small underline for main sections
                     if (cleanLine.startsWith('## ')) {
                         doc.moveDown(0.2);
                         doc.strokeColor('#ecf0f1')
@@ -178,23 +174,20 @@ export class ReportService {
                     }
                     doc.fillColor('black').font('Helvetica').fontSize(11);
                 }
-                // Check for List Items
                 else if (cleanLine.startsWith('* ') || cleanLine.startsWith('- ') || /^\d+\.\s/.test(cleanLine)) {
                     const content = cleanLine.replace(/^[*-\d.]\s+/, '');
 
                     doc.font('Helvetica').fontSize(11);
                     doc.fillColor('black');
 
-                    // Manual list rendering to support bolding
                     const startY = doc.y;
-                    doc.text('•', 60, startY); // Bullet point
+                    doc.text('•', 60, startY);
 
-                    doc.x = 75; // Indent content
+                    doc.x = 75;
                     this.renderStyledText(doc, content, { fontSize: 11, lineGap: 2 });
-                    doc.x = 50; // Reset X
+                    doc.x = 50;
                     doc.moveDown(0.2);
                 }
-                // Regular Text / Paragraphs
                 else {
                     doc.fillColor('black');
                     this.renderStyledText(doc, cleanLine, { align: 'justify', lineGap: 2 });
@@ -202,12 +195,10 @@ export class ReportService {
                 }
             });
 
-            // --- Footer Area (Page Numbers) ---
             const range = doc.bufferedPageRange();
             for (let i = range.start; i < range.start + range.count; i++) {
                 doc.switchToPage(i);
 
-                // Draw footer line
                 doc.strokeColor('#ecf0f1')
                     .lineWidth(0.5)
                     .moveTo(50, 740)

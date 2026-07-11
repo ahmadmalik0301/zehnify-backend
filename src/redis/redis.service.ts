@@ -4,38 +4,37 @@ import Redis from 'ioredis';
 
 @Injectable()
 export class RedisService implements OnModuleInit, OnModuleDestroy {
-    private redisClient: InstanceType<typeof Redis>;
+  private redisClient: InstanceType<typeof Redis>;
 
-    constructor(private configService: ConfigService) { }
+  constructor(private configService: ConfigService) {}
 
-    onModuleInit() {
-        this.redisClient = new Redis({
-            host: this.configService.get<string>('REDIS_HOST'),
-            port: this.configService.get<number>('REDIS_PORT'),
-        });
+  onModuleInit() {
+    this.redisClient = new Redis(
+      this.configService.getOrThrow<string>('REDIS_URL'),
+    );
+  }
+
+  onModuleDestroy() {
+    this.redisClient.disconnect();
+  }
+
+  async set(key: string, value: string, ttl?: number): Promise<void> {
+    if (ttl) {
+      await this.redisClient.set(key, value, 'EX', ttl);
+    } else {
+      await this.redisClient.set(key, value);
     }
+  }
 
-    onModuleDestroy() {
-        this.redisClient.disconnect();
-    }
+  async get(key: string): Promise<string | null> {
+    return this.redisClient.get(key);
+  }
 
-    async set(key: string, value: string, ttl?: number): Promise<void> {
-        if (ttl) {
-            await this.redisClient.set(key, value, 'EX', ttl);
-        } else {
-            await this.redisClient.set(key, value);
-        }
-    }
+  async del(key: string): Promise<void> {
+    await this.redisClient.del(key);
+  }
 
-    async get(key: string): Promise<string | null> {
-        return this.redisClient.get(key);
-    }
-
-    async del(key: string): Promise<void> {
-        await this.redisClient.del(key);
-    }
-
-    getClient(): InstanceType<typeof Redis> {
-        return this.redisClient;
-    }
+  getClient(): InstanceType<typeof Redis> {
+    return this.redisClient;
+  }
 }
