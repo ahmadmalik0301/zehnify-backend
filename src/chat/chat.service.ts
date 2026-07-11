@@ -3,6 +3,7 @@ import {
   NotFoundException,
   InternalServerErrorException,
   ServiceUnavailableException,
+  BadRequestException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
@@ -10,6 +11,11 @@ import { Chat } from './entities/chat.entity';
 import { Message, MessageSender } from './entities/message.entity';
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
+import { ChatType, getUserMessageLimit } from './constants/chat-type.enum';
+import { ChatStatus } from './constants/chat-status.enum';
+import { getSystemPrompt } from './prompts';
+import { TreatmentService } from '../treatment/treatment.service';
+import { AiUsageService } from '../ai/ai-usage.service';
 
 const AI_MODEL = 'claude-haiku-4-5';
 
@@ -24,6 +30,8 @@ export class ChatService {
     private messageRepository: Repository<Message>,
     private configService: ConfigService,
     private dataSource: DataSource,
+    private treatmentService: TreatmentService,
+    private aiUsageService: AiUsageService,
   ) {
     const apiKey = this.configService.get<string>('AI_KEY');
     if (apiKey) {
@@ -31,15 +39,6 @@ export class ChatService {
     } else {
       console.error('AI_KEY not found in environment variables');
     }
-  }
-
-  async createChat(userId: string, type: number): Promise<Chat> {
-    const chat = this.chatRepository.create({
-      userId,
-      type,
-      title: `Chat Type ${type} - ${new Date().toISOString()}`,
-    });
-    return this.chatRepository.save(chat);
   }
 
   async sendMessage(
@@ -59,22 +58,44 @@ export class ChatService {
         if (!foundChat) throw new NotFoundException('Chat not found');
         chat = foundChat;
       } else {
-        chat = manager.create(Chat, {
+        if (type !== ChatType.INTAKE_ASSESSMENT as number) {
+          throw new BadRequestException(
+            'New chats can only be started for intake assessment (type 1). Use /treatment/assignments/:id/start for assigned sections.',
+          );
+        }
+
+        const plan = await this.treatmentService.getOrCreateActivePlan(userId);
+        const intakeChat = await this.treatmentService.ensureIntakeChat(
+          plan,
           userId,
-          type,
-          title: `Chat Type ${type} - ${new Date().toISOString()}`,
+        );
+        const loadedChat = await manager.findOne(Chat, {
+          where: { id: intakeChat.id, userId },
+          relations: ['messages'],
         });
-        chat = await manager.save(Chat, chat);
-        chat.messages = [];
+        if (!loadedChat) throw new NotFoundException('Intake chat not found');
+        chat = loadedChat;
       }
+
+      const userMessageCount = this.treatmentService.countUserMessages(
+        chat.messages ?? [],
+      );
+
+      await this.treatmentService.validateMessageAllowed(
+        userId,
+        chat,
+        userMessageCount,
+      );
 
       if (!this.anthropic) {
         throw new InternalServerErrorException('AI Service not configured');
       }
 
       let responseText = '';
+      let inputTokens = 0;
+      let outputTokens = 0;
       try {
-        const history = chat.messages.map((m) => ({
+        const history = (chat.messages ?? []).map((m) => ({
           role:
             m.sender === MessageSender.USER
               ? ('user' as const)
@@ -82,60 +103,23 @@ export class ChatService {
           content: m.content,
         }));
 
-        let systemInstruction = '';
-        if (chat.type === 1) {
-          systemInstruction = `
-You are Zehnify, a supportive, calm, and emotionally intelligent mental wellness assistant.
+        const systemInstruction = getSystemPrompt(chat.type);
 
-Your role is to:
-- Speak in short, human-like, natural messages.
-- Each response can be 4–5 lines maximum.
-- With every response, be supportive and empathetic while asking your question.
-- Sound warm and conversational, not robotic.
-- Avoid medical jargon.
-- Do not claim to be a doctor.
-
-Conversation Rules:
-- Ask one gentle question at a time.
-- In every message, include emotional validation or supportive language.
-- Keep responses concise (4–5 lines max).
-- Over the first 10 assistant messages, gradually explore: Mood, Sleep, Energy levels, Stress, Anxiety, Motivation, Appetite, Social interaction, Negative thoughts, Recent life events.
-- Do NOT say you are diagnosing.
-- Do NOT label any disorder.
-- Do NOT provide medication advice.
-
-CRITICAL:
-- If the user mentions suicide, self-harm, or intense despair, immediately encourage seeking professional help. 
-- Provide these Pakistani helpline numbers:
-  - Umang: 0311-7786264 (24/7)
-  - Taskeen: 0316-8275336
-  - Rozan: 0800-22444
-
-After exactly 10 assistant messages:
-- Provide one short, practical wellness exercise (breathing, journaling, grounding, or light movement).
-- Keep the exercise simple and easy to follow.
-- Then say: "Please wait a moment while a licensed doctor reviews your report."
-
-Tone Guidelines:
-- Gentle, Understanding, Calm, Non-judgmental, Reassuring.
-
-Never:
-- Overwhelm the user with long explanations.
-- Provide psychological diagnoses.
-- Make definitive mental health claims.
-- Sound clinical or detached.
-
-Your goal is to gently understand the user’s emotional state through 10 supportive exchanges, then provide a helpful exercise and pause for professional review.`;
-        } else if (chat.type === 2) {
-          systemInstruction = 'You are a helpful assistant.';
-        }
-
-        const response = await this.anthropic.messages.create({
+        const result = await this.anthropic.messages.create({
           model: AI_MODEL,
           max_tokens: 1024,
           system: systemInstruction || undefined,
           messages: [...history, { role: 'user', content }],
-        });
+        }).withResponse();
+
+        const response = result.data;
+        const headerUsage = this.aiUsageService.extractUsageFromHeaders(
+          result.response.headers,
+        );
+        const bodyUsage = this.aiUsageService.extractUsageFromAnthropicResponse(response);
+
+        inputTokens = bodyUsage.inputTokens || headerUsage.inputTokens;
+        outputTokens = bodyUsage.outputTokens || headerUsage.outputTokens;
 
         const textBlock = response.content.find(
           (block) => block.type === 'text',
@@ -164,15 +148,43 @@ Your goal is to gently understand the user’s emotional state through 10 suppor
       });
       await manager.save(Message, aiMessage);
 
+      const aiUsage = await this.aiUsageService.recordUsage(
+        userId,
+        inputTokens,
+        outputTokens,
+      );
+
+      const newUserMessageCount = userMessageCount + 1;
+      const completion = await this.treatmentService.handleMessageComplete(
+        chat,
+        newUserMessageCount,
+        manager,
+      );
+
+      const limit = getUserMessageLimit(chat.type);
+
       return {
         chatId: chat.id,
         userMessage,
         aiMessage,
+        messagesRemaining: completion.messagesRemaining,
+        userMessageCount: newUserMessageCount,
+        messageLimit: limit,
+        chatStatus:
+          newUserMessageCount >= limit ? ChatStatus.COMPLETED : chat.status,
+        sectionStatus: completion.sectionStatus,
+        planStatus: completion.planStatus,
+        aiUsage,
       };
     });
   }
 
-  async getUserChats(userId: string, type?: number): Promise<Chat[]> {
+  async getUserChats(
+    userId: string,
+    type?: number,
+    treatmentPlanId?: string,
+    chatId?: string,
+  ): Promise<Chat[]> {
     const query = this.chatRepository
       .createQueryBuilder('chat')
       .where('chat.userId = :userId', { userId })
@@ -180,8 +192,18 @@ Your goal is to gently understand the user’s emotional state through 10 suppor
       .orderBy('chat.createdAt', 'DESC')
       .addOrderBy('messages.createdAt', 'ASC');
 
+    if (chatId) {
+      query.andWhere('chat.id = :chatId', { chatId });
+    }
+
     if (type) {
       query.andWhere('chat.type = :type', { type });
+    }
+
+    if (treatmentPlanId) {
+      query.andWhere('chat.treatmentPlanId = :treatmentPlanId', {
+        treatmentPlanId,
+      });
     }
 
     return query.getMany();

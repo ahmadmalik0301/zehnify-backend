@@ -1,21 +1,23 @@
 # Zehnify Backend API Documentation
 
-This document serves as a comprehensive guide for integrating the Zehnify Backend with front-end applications. It covers authentication, chatting systems, clinical report generation, and background jobs.
+This document serves as a comprehensive guide for integrating the Zehnify Backend with front-end applications. It covers authentication, structured treatment chat, clinical reports, and doctor workflows.
 
-## 🚀 Getting Started
+See also: [TREATMENT_FLOW.md](./TREATMENT_FLOW.md) for the full patient/doctor journey and state machines.
+
+## Getting Started
 
 ### Base URL
 All API requests must be prefixed with the base URL:
 `http://localhost:3000`
 
 ### Authentication Flow
-Zehnify uses a double-token JWT authentication system:
-1. **Access Token**: Sent in the response body. Must be included in the `Authorization` header as a Bearer token for protected routes.
-2. **Refresh Token**: Set as an `HttpOnly`, `Secure` (in production) cookie named `refresh_token`. It is automatically sent by the browser to the `/auth/refresh` endpoint.
+Zehnify uses a single JWT access token (1-day expiry):
+1. **Access Token**: Returned in the response body on signup, signin, and Google OAuth callback. Store it client-side and send it in the `Authorization` header as a Bearer token for protected routes.
+2. When the token expires, the client receives `401` and the user must sign in again.
 
 ---
 
-## 🔐 1. Authentication
+## 1. Authentication
 
 ### Local Sign Up
 Create a new user account.
@@ -27,7 +29,7 @@ Create a new user account.
     "lastName": "Doe",
     "email": "john.doe@umt.edu.pk",
     "password": "securePassword123",
-    "role": "user", 
+    "role": "user",
     "dateOfBirth": "2000-01-01"
   }
   ```
@@ -37,200 +39,239 @@ Create a new user account.
   - `role`: One of `user`, `doctor`, or `admin`.
   - `dateOfBirth`: ISO Date string.
 - **Response:** `201 Created`
-  Returns access token and user profile. `refresh_token` is set as an `HttpOnly` cookie.
-  ```json
-  {
-    "access_token": "...",
-    "user": {
-      "id": "uuid",
-      "email": "...",
-      "firstName": "...",
-      "lastName": "...",
-      "role": "..."
-    }
-  }
-  ```
+  Returns `access_token` and user profile.
 
 ### Local Sign In
-Log in with email and password.
 - **Endpoint:** `POST /auth/local/signin`
-- **Body:** `JSON`
-  ```json
-  {
-    "email": "john.doe@umt.edu.pk",
-    "password": "securePassword123"
-  }
-  ```
-- **Response:** `200 OK`
-  ```json
-  {
-    "access_token": "...",
-    "user": {
-      "id": "uuid",
-      "email": "...",
-      "firstName": "...",
-      "lastName": "...",
-      "role": "..."
-    }
-  }
-  ```
+- **Body:** `{ "email": "...", "password": "..." }`
+- **Response:** `200 OK` with `access_token` and user profile.
 
 ### Google Authentication
-- **Initiate:** `GET /auth/google` - Redirects to Google login.
-- **Callback:** `GET /auth/google/callback` - Handles completion and returns tokens/user data.
-
-### Refresh Tokens
-Obtain a new access token using the refresh token stored in cookies.
-- **Endpoint:** `POST /auth/refresh`
-- **Guards:** Requires valid `refresh_token` cookie.
-- **Response:** `200 OK`
-  Returns new `access_token`. The `refresh_token` cookie is also updated.
-  ```json
-  {
-    "access_token": "..."
-  }
-  ```
+- **Initiate:** `GET /auth/google`
+- **Callback:** `GET /auth/google/callback` — redirects to `{FRONTEND_URL}/auth/google/callback?access_token=...&user=...`
 
 ### Logout
-Invalidate the current session and clear cookies.
 - **Endpoint:** `POST /auth/logout`
 - **Headers:** `Authorization: Bearer <access_token>`
-- **Response:** `200 OK`
 
 ---
 
-## 💬 2. Chatting System
+## 2. Structured Treatment System
+
+### Get Treatment Status (User)
+- **Endpoint:** `GET /treatment/status`
+- **Roles:** `user`
+- **Response:**
+  ```json
+  {
+    "hasActivePlan": true,
+    "planId": "uuid",
+    "status": "intake_in_progress",
+    "intakeProgress": {
+      "chatId": "uuid",
+      "userMessages": 5,
+      "required": 15,
+      "complete": false
+    },
+    "assignments": [],
+    "completionPercentage": 33,
+    "reportGeneratable": false,
+    "hasInitialReport": false,
+    "finalReportGeneratable": false
+  }
+  ```
+
+### Get Assigned Sections (User)
+- **Endpoint:** `GET /treatment/assignments`
+- **Roles:** `user`
+
+### Start Section Chat (User)
+- **Endpoint:** `POST /treatment/assignments/:id/start`
+- **Roles:** `user`
+- **Description:** Creates a chat for an assigned section. Sections unlock sequentially by `sortOrder`.
+
+---
+
+## 3. Chatting System
+
 All chat routes require `Authorization: Bearer <access_token>`.
 
-### Send Message / New Chat
-Send a message. If `chatId` is omitted, a new chat session is created.
+### Send Message
 - **Endpoint:** `POST /chat/message`
-- **Body:** `JSON`
+- **Body:**
   ```json
   {
     "chatId": "uuid-optional",
-    "type": 1, 
+    "type": 1,
     "content": "I've been feeling stressed lately."
   }
   ```
 - **Chat Types:**
-  - `1`: **Therapist / Analysis** - Uses Gemini to analyze behavior and preferences.
-  - `2`: **AI Assistant** - General helpful assistant.
-  - `3-5`: Generic chat types (reserved).
-- **Response:** `201 Created`
+
+| Type | Name | Limit | Started By |
+|------|------|-------|------------|
+| 1 | Intake Assessment | 15 user messages | Patient (omit chatId) |
+| 2 | Mood & Emotional Awareness | 20 user messages | Doctor assigns |
+| 3 | Cognitive Restructuring | 20 user messages | Doctor assigns |
+| 4 | Behavioral Activation | 20 user messages | Doctor assigns |
+| 5 | Coping & Stress Management | 20 user messages | Doctor assigns |
+| 6 | Relapse Prevention & Goals | 20 user messages | Doctor assigns |
+
+- **Rules:**
+  - New chats without `chatId` only allowed for type 1 (intake)
+  - Section chats (types 2-6) must be started via `POST /treatment/assignments/:id/start`
+  - Message limits are enforced; completed chats reject new messages
+
+- **Response:**
   ```json
   {
     "chatId": "uuid",
     "userMessage": { "id": "...", "content": "...", "sender": "user" },
-    "aiMessage": { "id": "...", "content": "...", "sender": "ai" }
+    "aiMessage": { "id": "...", "content": "...", "sender": "ai" },
+    "messagesRemaining": 10,
+    "userMessageCount": 5,
+    "messageLimit": 15,
+    "chatStatus": "active",
+    "planStatus": "intake_in_progress"
   }
   ```
 
 ### Get Chat History
-Retrieve all chats or filter by type.
 - **Endpoint:** `GET /chat/history`
-- **Query Params:** `type` (optional, e.g., `?type=1`)
-- **Response:** `200 OK`
-  Returns an array of chat objects with nested `messages`.
+- **Query Params:** `type` (optional), `treatmentPlanId` (optional)
 
 ---
 
-## 📋 3. Clinical Reports
-Requires `Authorization: Bearer <access_token>`.
+## 4. Doctor Endpoints
 
-### Generate Report (Admin/Doctor Only)
-Generates a professional clinical summary as JSON based on the chat history of a specific user.
-- **Endpoint:** `POST /report/generate`
-- **Roles:** `admin`, `doctor`
-- **Body:**
-  ```json
-  {
-    "userId": "uuid-of-the-patient"
-  }
-  ```
-- **Response:** `200 OK`
-  ```json
-  {
-    "report": "## Clinical Summary Report\n\n**Patient Profile:** ..."
-  }
-  ```
+All require `Authorization: Bearer <access_token>` and role `doctor` or `admin`.
 
-### Download PDF Report (Admin/Doctor Only)
-Generates and downloads a professionally formatted PDF version of the clinical summary report for a specific user.
-- **Endpoint:** `GET /report/download?userId=uuid`
-- **Roles:** `admin`, `doctor`
-- **Response:** `200 OK` (Content-Type: `application/pdf`)
-
-### 🔄 Report Generation Workflow
-To generate a clinical report on the frontend, follow this standard workflow:
-
-1. **Eligibility Check**: 
-   - Call `GET /users` (Admin Only).
-   - If `user.reportGeneratable` is `true`, the patient has met the minimum threshold of **10 messages** in Type 1 (Therapist) chats.
-   - Show the "Generate Report" button only if this flag is true.
-
-2. **Generate Preview (Optional)**:
-   - Call `POST /report/generate` with the `userId` in the body.
-   - Use the returned JSON `report` string (markdown) to show a preview on the dashboard for review.
-
-3. **Download PDF**:
-   - Call `GET /report/download?userId=uuid`.
-   - The response is a binary PDF stream. The frontend should handle this as a `blob` and trigger a download.
-
----
-
-## 🛡️ 4. Admin User Management (Admin Only)
-Requires `Authorization: Bearer <access_token>` from a user with the `admin` role.
-
-### Get All Users
-Returns a list of all registered users.
-- **Endpoint:** `GET /users`
-- **Response:** `200 OK`
+### List Patients
+- **Endpoint:** `GET /doctor/patients`
+- **Response:** Array of patients with treatment status flags:
   ```json
   [
     {
       "id": "uuid",
-      "email": "...",
-      "role": "...",
-      "firstName": "...",
-      "lastName": "...",
-      "reportGeneratable": true
-    },
-    ...
+      "firstName": "John",
+      "lastName": "Doe",
+      "email": "john.doe@umt.edu.pk",
+      "treatmentStatus": "intake_complete",
+      "intakeComplete": true,
+      "reportGeneratable": true,
+      "hasInitialReport": false,
+      "sectionsAssigned": 0,
+      "sectionsComplete": 0,
+      "finalReportGeneratable": false,
+      "completionPercentage": 100
+    }
   ]
   ```
 
-### Update User
-Update any field of a user by their ID.
-- **Endpoint:** `PATCH /users/:id`
-- **Body:** `JSON` (Partial User object)
-  ```json
-  {
-    "role": "doctor",
-    "firstName": "Updated Name"
-  }
-  ```
-- **Response:** `200 OK`
+### Get Patient Treatment Detail
+- **Endpoint:** `GET /doctor/patients/:userId/treatment`
+- **Response:** Full plan, intake progress, assignments, reports, intake chat with messages.
 
----
-
-## 📧 5. Background Jobs (Internal/Admin)
-
-### Send Email Job
-Queue an email to be sent via BullMQ.
-- **Endpoint:** `POST /jobs/email`
+### Assign Sections
+- **Endpoint:** `POST /doctor/patients/:userId/assign-sections`
 - **Body:**
   ```json
   {
-    "to": "recipient@example.com",
-    "subject": "Hello",
-    "body": "Welcome to Zehnify"
+    "sections": [
+      { "sectionType": 2, "sortOrder": 1, "doctorNotes": "Focus on mood patterns" },
+      { "sectionType": 3, "sortOrder": 2 },
+      { "sectionType": 5, "sortOrder": 3 }
+    ]
   }
   ```
+- **Rules:**
+  - 1-5 sections from types 2-6
+  - No duplicate section types
+  - Requires intake complete + initial report generated
+  - Can only assign once per treatment plan
+
+### Get Patient Reports
+- **Endpoint:** `GET /doctor/patients/:userId/reports`
 
 ---
 
-## 🛠️ 6. Utility / Health
+## 5. Clinical Reports
+
+Requires `Authorization: Bearer <access_token>` and role `doctor` or `admin`.
+
+### Generate Initial Report
+- **Endpoint:** `POST /report/generate`
+- **Body:** `{ "userId": "uuid-of-the-patient" }`
+- **Requires:** 15 intake user messages
+- **Response:**
+  ```json
+  {
+    "report": "## Clinical Summary Report\n\n...",
+    "reportId": "uuid"
+  }
+  ```
+
+### Generate Final Report
+- **Endpoint:** `POST /report/generate-final`
+- **Body:** `{ "userId": "uuid-of-the-patient" }`
+- **Requires:** All assigned sections completed
+- **Response:** Same shape as initial report
+
+### Download Initial PDF
+- **Endpoint:** `GET /report/download?userId=uuid`
+- **Response:** `application/pdf`
+
+### Download Final PDF
+- **Endpoint:** `GET /report/download-final?userId=uuid`
+- **Response:** `application/pdf`
+
+### Report Generation Workflow
+
+1. **Patient completes intake** (15 messages via type 1 chat)
+2. **Doctor checks** `GET /doctor/patients` — look for `reportGeneratable: true`
+3. **Doctor generates initial report** — `POST /report/generate`
+4. **Doctor assigns sections** — `POST /doctor/patients/:userId/assign-sections`
+5. **Patient completes sections** — start via `/treatment/assignments/:id/start`, message via `/chat/message`
+6. **Doctor generates final report** when `finalReportGeneratable: true` — `POST /report/generate-final`
+
+---
+
+## 6. Admin User Management (Admin Only)
+
+### Get All Users
+- **Endpoint:** `GET /users`
+- **Response:** Users with treatment status fields (`reportGeneratable`, `finalReportGeneratable`, etc.)
+
+### Update User
+- **Endpoint:** `PATCH /users/:id`
+
+### Delete User
+- **Endpoint:** `DELETE /users/:id`
+
+---
+
+## 7. Background Jobs
+
+### Send Email Job
+- **Endpoint:** `POST /jobs/email`
+- **Body:** `{ "to": "...", "subject": "...", "body": "..." }`
+
+Welcome emails are sent automatically on signup.
+
+---
+
+## 8. Utility / Health
 - **GET `/`**: Returns a simple hello message.
 - **GET `/redis-test`**: Verifies Redis connectivity.
 
+---
+
+## Environment Variables
+
+See `.env.example` for all required variables including:
+- `DB_*` — PostgreSQL (Aiven)
+- `REDIS_URL` — Upstash Redis
+- `AI_KEY` — Anthropic API key (Claude Haiku 4.5)
+- `AT_SECRET` — JWT secret (access token, 1-day expiry)
+- `MAIL_*` — SMTP email
+- `FRONTEND_URL` — Frontend URL for email links

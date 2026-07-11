@@ -23,7 +23,14 @@ export class ChatController {
     async getUserChats(
         @GetCurrentUserId() userId: string,
         @Query('type') type?: string,
+        @Query('treatmentPlanId') treatmentPlanId?: string,
+        @Query('chatId') chatId?: string,
     ) {
-        return this.chatService.getUserChats(userId, type ? parseInt(type) : undefined);
+        return this.chatService.getUserChats(
+            userId,
+            type ? parseInt(type) : undefined,
+            treatmentPlanId,
+            chatId,
+        );
     }
 }

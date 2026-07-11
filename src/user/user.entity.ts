@@ -1,4 +1,5 @@
 import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, OneToMany } from 'typeorm';
+import { UserAiUsage } from '../ai/types/ai-usage.types';
 
 export enum UserRole {
     DOCTOR = 'doctor',
@@ -38,6 +39,9 @@ export class User {
 
     @Column({ type: 'varchar', nullable: true })
     hashedRefreshToken: string | null;
+
+    @Column({ type: 'jsonb', nullable: true })
+    aiUsage: UserAiUsage | null;
 
     @CreateDateColumn()
     createdAt: Date;

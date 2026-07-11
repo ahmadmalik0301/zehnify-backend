@@ -5,7 +5,7 @@ import { UserModule } from '../user/user.module';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JobModule } from '../job/job.module';
-import { AtStrategy, RtStrategy, GoogleStrategy } from './strategies';
+import { AtStrategy, GoogleStrategy } from './strategies';
 
 @Module({
     imports: [
@@ -14,7 +14,7 @@ import { AtStrategy, RtStrategy, GoogleStrategy } from './strategies';
         JwtModule.register({}),
         JobModule,
     ],
-    providers: [AuthService, AtStrategy, RtStrategy, GoogleStrategy],
+    providers: [AuthService, AtStrategy, GoogleStrategy],
     controllers: [AuthController],
 })
 export class AuthModule { }

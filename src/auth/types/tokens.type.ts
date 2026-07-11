@@ -1,9 +1,5 @@
-export type Tokens = {
+export type AuthResponse = {
     access_token: string;
-    refresh_token: string;
-};
-
-export type AuthResponseFull = Tokens & {
     user: {
         id: string;
         email: string;
@@ -12,6 +8,3 @@ export type AuthResponseFull = Tokens & {
         role: string;
     };
 };
-
-export type AuthResponse = Omit<AuthResponseFull, 'refresh_token'>;
-export type AuthResponseOmitRT = AuthResponse;

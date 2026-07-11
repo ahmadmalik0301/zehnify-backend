@@ -5,7 +5,7 @@ import * as bcrypt from 'bcrypt';
 import { UserService } from '../user/user.service';
 import { SignupDto } from './dto/signup.dto';
 import { AuthDto } from './dto/auth.dto';
-import { Tokens, AuthResponse, AuthResponseOmitRT, AuthResponseFull } from './types';
+import { AuthResponse } from './types';
 import { JobService } from '../job/job.producer';
 import { UserRole } from '../user/user.entity';
 
@@ -18,7 +18,7 @@ export class AuthService {
         private jobService: JobService,
     ) { }
 
-    async signupLocal(dto: SignupDto): Promise<AuthResponseFull> {
+    async signupLocal(dto: SignupDto): Promise<AuthResponse> {
         const existingUser = await this.userService.findByEmail(dto.email);
         if (existingUser) throw new BadRequestException('User already exists');
 
@@ -28,18 +28,20 @@ export class AuthService {
             passwordHash: hash,
             firstName: dto.firstName,
             lastName: dto.lastName,
-            role: dto.role, // This is now UserRole
+            role: dto.role,
             dateOfBirth: dto.dateOfBirth,
         });
 
-        const tokens = await this.getTokens(newUser.id, newUser.email, newUser.role);
-        await this.updateRtHash(newUser.id, tokens.refresh_token);
+        const access_token = await this.createAccessToken(
+            newUser.id,
+            newUser.email,
+            newUser.role,
+        );
 
         await this.queueWelcomeEmail(newUser.email, newUser.firstName);
 
         return {
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
+            access_token,
             user: {
                 id: newUser.id,
                 email: newUser.email,
@@ -50,18 +52,21 @@ export class AuthService {
         };
     }
 
-    async signinLocal(dto: AuthDto): Promise<AuthResponseFull> {
+    async signinLocal(dto: AuthDto): Promise<AuthResponse> {
         const user = await this.userService.findByEmail(dto.email);
         if (!user) throw new ForbiddenException('Access Denied');
 
         const passwordMatches = await bcrypt.compare(dto.password, user.passwordHash);
         if (!passwordMatches) throw new ForbiddenException('Access Denied');
 
-        const tokens = await this.getTokens(user.id, user.email, user.role);
-        await this.updateRtHash(user.id, tokens.refresh_token);
+        const access_token = await this.createAccessToken(
+            user.id,
+            user.email,
+            user.role,
+        );
+
         return {
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
+            access_token,
             user: {
                 id: user.id,
                 email: user.email,
@@ -72,51 +77,41 @@ export class AuthService {
         };
     }
 
-    async logout(userId: string): Promise<void> {
-        await this.userService.update(userId, { hashedRefreshToken: null });
+    async logout(_userId: string): Promise<void> {
+        // Stateless JWT — client discards the access token.
     }
 
-    async refreshTokens(userId: string, rt: string): Promise<Tokens> {
-        const user = await this.userService.findOne(userId);
-        if (!user || !user.hashedRefreshToken) throw new ForbiddenException('Access Denied');
-
-        const rtMatches = await bcrypt.compare(rt, user.hashedRefreshToken);
-        if (!rtMatches) throw new ForbiddenException('Access Denied');
-
-        const tokens = await this.getTokens(user.id, user.email, user.role);
-        await this.updateRtHash(user.id, tokens.refresh_token);
-        return tokens;
-    }
-
-    async updateRtHash(userId: string, rt: string): Promise<void> {
-        const hash = await this.hashData(rt);
-        await this.userService.update(userId, { hashedRefreshToken: hash });
-    }
-
-    async validateGoogleUser(details: { email: string; firstName: string; lastName: string; googleId: string; picture: string }): Promise<AuthResponseFull> {
+    async validateGoogleUser(details: {
+        email: string;
+        firstName: string;
+        lastName: string;
+        googleId: string;
+        picture: string;
+    }): Promise<AuthResponse> {
         let user = await this.userService.findByEmail(details.email);
 
         if (user) {
             await this.userService.update(user.id, { googleId: details.googleId });
         } else {
-            console.log('User not found. Creating new user...');
-
             user = await this.userService.create({
                 email: details.email,
                 firstName: details.firstName,
                 lastName: details.lastName,
                 googleId: details.googleId,
-                role: UserRole.USER, // Default role
+                role: UserRole.USER,
             });
 
             await this.queueWelcomeEmail(user.email, user.firstName);
         }
 
-        const tokens = await this.getTokens(user.id, user.email, user.role);
-        await this.updateRtHash(user.id, tokens.refresh_token);
+        const access_token = await this.createAccessToken(
+            user.id,
+            user.email,
+            user.role,
+        );
+
         return {
-            access_token: tokens.access_token,
-            refresh_token: tokens.refresh_token,
+            access_token,
             user: {
                 id: user.id,
                 email: user.email,
@@ -132,7 +127,9 @@ export class AuthService {
     }
 
     private async queueWelcomeEmail(email: string, firstName: string) {
-        const frontendUrl = this.configService.get<string>('FRONTEND_URL') || 'http://localhost:5173';
+        const frontendUrl =
+            this.configService.get<string>('FRONTEND_URL') ||
+            'http://localhost:5173';
 
         try {
             await this.jobService.sendWelcomeEmail(email, firstName, frontendUrl);
@@ -141,35 +138,21 @@ export class AuthService {
         }
     }
 
-    async getTokens(userId: string, email: string, role: string): Promise<Tokens> {
-        const [at, rt] = await Promise.all([
-            this.jwtService.signAsync(
-                {
-                    sub: userId,
-                    email,
-                    role,
-                },
-                {
-                    secret: this.configService.get<string>('AT_SECRET'),
-                    expiresIn: '15m',
-                },
-            ),
-            this.jwtService.signAsync(
-                {
-                    sub: userId,
-                    email,
-                    role,
-                },
-                {
-                    secret: this.configService.get<string>('RT_SECRET'),
-                    expiresIn: '7d',
-                },
-            ),
-        ]);
-
-        return {
-            access_token: at,
-            refresh_token: rt,
-        };
+    private async createAccessToken(
+        userId: string,
+        email: string,
+        role: string,
+    ): Promise<string> {
+        return this.jwtService.signAsync(
+            {
+                sub: userId,
+                email,
+                role,
+            },
+            {
+                secret: this.configService.get<string>('AT_SECRET'),
+                expiresIn: '1d',
+            },
+        );
     }
 }

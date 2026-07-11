@@ -11,6 +11,8 @@ import { JobModule } from './job/job.module';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
 import { ReportModule } from './report/report.module';
+import { TreatmentModule } from './treatment/treatment.module';
+import { JournalModule } from './journal/journal.module';
 
 @Module({
   imports: [
@@ -41,6 +43,8 @@ import { ReportModule } from './report/report.module';
     ChatModule,
     JobModule,
     ReportModule,
+    TreatmentModule,
+    JournalModule,
   ],
   controllers: [AppController],
   providers: [AppService],

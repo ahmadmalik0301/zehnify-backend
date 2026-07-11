@@ -1,30 +1,54 @@
-import { Entity, PrimaryGeneratedColumn, Column, CreateDateColumn, UpdateDateColumn, ManyToOne, OneToMany } from 'typeorm';
+import {
+  Entity,
+  PrimaryGeneratedColumn,
+  Column,
+  CreateDateColumn,
+  UpdateDateColumn,
+  ManyToOne,
+  OneToMany,
+  JoinColumn,
+} from 'typeorm';
 import { User } from '../../user/user.entity';
 import { Message } from './message.entity';
+import { ChatType } from '../constants/chat-type.enum';
+import { ChatStatus } from '../constants/chat-status.enum';
 
 @Entity()
 export class Chat {
-    @PrimaryGeneratedColumn('uuid')
-    id: string;
+  @PrimaryGeneratedColumn('uuid')
+  id: string;
 
-    @ManyToOne(() => User, (user) => user.chats, { onDelete: 'CASCADE' })
-    user: User;
+  @ManyToOne(() => User, (user) => user.chats, { onDelete: 'CASCADE' })
+  user: User;
 
-    @Column()
-    userId: string; // Keep userId for easier querying without join if needed
+  @Column()
+  userId: string;
 
-    @Column()
-    type: number; // 1 to 5
+  @Column({ type: 'int' })
+  type: ChatType;
 
-    @Column({ default: 'New Chat' })
-    title: string;
+  @Column({
+    type: 'enum',
+    enum: ChatStatus,
+    default: ChatStatus.ACTIVE,
+  })
+  status: ChatStatus;
 
-    @OneToMany(() => Message, (message) => message.chat)
-    messages: Message[];
+  @Column({ type: 'uuid', nullable: true })
+  treatmentPlanId: string | null;
 
-    @CreateDateColumn()
-    createdAt: Date;
+  @Column({ type: 'uuid', nullable: true })
+  sectionAssignmentId: string | null;
 
-    @UpdateDateColumn()
-    updatedAt: Date;
+  @Column({ default: 'New Chat' })
+  title: string;
+
+  @OneToMany(() => Message, (message) => message.chat)
+  messages: Message[];
+
+  @CreateDateColumn()
+  createdAt: Date;
+
+  @UpdateDateColumn()
+  updatedAt: Date;
 }
