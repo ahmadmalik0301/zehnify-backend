@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { ConfigService } from '@nestjs/config';
@@ -8,6 +8,13 @@ import {
   EMPTY_AI_USAGE,
   UserAiUsage,
 } from './types/ai-usage.types';
+import {
+  AI_BUDGET_EXCEEDED_MESSAGE,
+  AI_GLOBAL_COST_LIMIT_USD_ENV,
+  AI_USER_COST_LIMIT_USD_ENV,
+  DEFAULT_AI_GLOBAL_COST_LIMIT_USD,
+  DEFAULT_AI_USER_COST_LIMIT_USD,
+} from '../common/constants/production-limits';
 
 @Injectable()
 export class AiUsageService {
@@ -26,6 +33,48 @@ export class AiUsageService {
         this.configService.get<string>('AI_OUTPUT_COST_PER_MTOK') || '5',
       ),
     };
+  }
+
+  getGlobalCostLimitUsd(): number {
+    return parseFloat(
+      this.configService.get<string>(AI_GLOBAL_COST_LIMIT_USD_ENV) ||
+        String(DEFAULT_AI_GLOBAL_COST_LIMIT_USD),
+    );
+  }
+
+  getUserCostLimitUsd(): number {
+    return parseFloat(
+      this.configService.get<string>(AI_USER_COST_LIMIT_USD_ENV) ||
+        String(DEFAULT_AI_USER_COST_LIMIT_USD),
+    );
+  }
+
+  async getGlobalTotalCostUsd(): Promise<number> {
+    const rows = await this.userRepository.query(
+      `SELECT COALESCE(SUM((u."aiUsage"->'costs'->>'total')::numeric), 0) AS total FROM users u`,
+    );
+    const total = parseFloat(rows?.[0]?.total ?? '0');
+    return this.roundUsd(Number.isFinite(total) ? total : 0);
+  }
+
+  async assertAiBudgetAllowed(userId: string): Promise<void> {
+    const globalLimit = this.getGlobalCostLimitUsd();
+    const userLimit = this.getUserCostLimitUsd();
+    const globalTotal = await this.getGlobalTotalCostUsd();
+    const userUsage = await this.getUserUsage(userId);
+
+    console.log(
+      `[AI Budget] Global: $${globalTotal.toFixed(4)} / $${globalLimit} | ` +
+        `User ${userId}: $${userUsage.costs.total.toFixed(4)} / $${userLimit}`,
+    );
+
+    if (globalTotal >= globalLimit) {
+      throw new ServiceUnavailableException(AI_BUDGET_EXCEEDED_MESSAGE);
+    }
+
+    if (userUsage.costs.total >= userLimit) {
+      throw new ServiceUnavailableException(AI_BUDGET_EXCEEDED_MESSAGE);
+    }
   }
 
   calculateCosts(inputTokens: number, outputTokens: number) {

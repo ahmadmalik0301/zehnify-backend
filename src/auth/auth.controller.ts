@@ -1,5 +1,4 @@
 import { Body, Controller, HttpCode, HttpStatus, Post, UseGuards, Get, Req, Res } from '@nestjs/common';
-import { AuthGuard } from '@nestjs/passport';
 import { AuthService } from './auth.service';
 import { ConfigService } from '@nestjs/config';
 import { SignupDto } from './dto/signup.dto';
@@ -8,6 +7,7 @@ import { AuthResponse } from './types';
 import type { Response } from 'express';
 import { AtGuard } from '../common/guards';
 import { GetCurrentUserId } from '../common/decorators';
+import { GoogleOAuthGuard } from './guards/google-oauth.guard';
 
 @Controller('auth')
 export class AuthController {
@@ -28,24 +28,37 @@ export class AuthController {
         return this.authService.signinLocal(dto);
     }
 
-    @UseGuards(AuthGuard('google'))
+    @UseGuards(GoogleOAuthGuard)
     @Get('google')
     @HttpCode(HttpStatus.OK)
     googleAuth() {
         // Initiates the Google OAuth2 login flow
     }
 
-    @UseGuards(AuthGuard('google'))
+    @UseGuards(GoogleOAuthGuard)
     @Get('google/callback')
     googleAuthRedirect(@Req() req, @Res() res: Response) {
-        const { access_token, user } = req.user as AuthResponse;
+        const auth = req.user as AuthResponse | undefined;
+        const frontendUrl = (
+            this.configService.get<string>('FRONTEND_URL') || 'http://localhost:5173'
+        ).replace(/\/$/, '');
 
-        const frontendUrl =
-            this.configService.get('FRONTEND_URL') || 'http://localhost:5173';
-        const userJson = encodeURIComponent(JSON.stringify(user));
-        return res.redirect(
-            `${frontendUrl}/auth/google/callback?access_token=${access_token}&user=${userJson}`,
-        );
+        if (!auth?.access_token || !auth?.user) {
+            return res.redirect(
+                `${frontendUrl}/login?error=${encodeURIComponent('Google sign-in failed. Please try again.')}`,
+            );
+        }
+
+        const { access_token, user } = auth;
+        const redirectPath =
+            user.role === 'doctor' ? '/doctor' : user.role === 'admin' ? '/admin' : '/app';
+
+        const payload = Buffer.from(
+            JSON.stringify({ access_token, user, redirectPath }),
+            'utf8',
+        ).toString('base64url');
+
+        return res.redirect(`${frontendUrl}/auth/google/callback#${payload}`);
     }
 
     @UseGuards(AtGuard)

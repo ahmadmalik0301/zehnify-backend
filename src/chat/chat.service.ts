@@ -11,11 +11,12 @@ import { Chat } from './entities/chat.entity';
 import { Message, MessageSender } from './entities/message.entity';
 import { ConfigService } from '@nestjs/config';
 import Anthropic from '@anthropic-ai/sdk';
-import { ChatType, getUserMessageLimit } from './constants/chat-type.enum';
+import { ChatType, getUserMessageLimit, getSessionCompleteMessage } from './constants/chat-type.enum';
 import { ChatStatus } from './constants/chat-status.enum';
 import { getSystemPrompt } from './prompts';
 import { TreatmentService } from '../treatment/treatment.service';
 import { AiUsageService } from '../ai/ai-usage.service';
+import { getUserInputMaxLength } from '../common/pipes/user-input-max-length.pipe';
 
 const AI_MODEL = 'claude-haiku-4-5';
 
@@ -47,6 +48,17 @@ export class ChatService {
     type: number,
     content: string,
   ): Promise<any> {
+    const maxInputLength = getUserInputMaxLength(this.configService);
+    const trimmedContent = content.trim();
+    if (!trimmedContent) {
+      throw new BadRequestException('Content is required');
+    }
+    if (trimmedContent.length > maxInputLength) {
+      throw new BadRequestException(
+        `Message must be at most ${maxInputLength} characters.`,
+      );
+    }
+
     return this.dataSource.transaction(async (manager) => {
       let chat: Chat;
 
@@ -87,61 +99,69 @@ export class ChatService {
         userMessageCount,
       );
 
-      if (!this.anthropic) {
-        throw new InternalServerErrorException('AI Service not configured');
-      }
+      const limit = getUserMessageLimit(chat.type);
+      const isFinalMessage = userMessageCount + 1 >= limit;
 
       let responseText = '';
       let inputTokens = 0;
       let outputTokens = 0;
-      try {
-        const history = (chat.messages ?? []).map((m) => ({
-          role:
-            m.sender === MessageSender.USER
-              ? ('user' as const)
-              : ('assistant' as const),
-          content: m.content,
-        }));
 
-        const systemInstruction = getSystemPrompt(chat.type);
+      if (isFinalMessage) {
+        responseText = getSessionCompleteMessage(chat.type);
+      } else {
+        if (!this.anthropic) {
+          throw new InternalServerErrorException('AI Service not configured');
+        }
 
-        const result = await this.anthropic.messages.create({
-          model: AI_MODEL,
-          max_tokens: 1024,
-          system: systemInstruction || undefined,
-          messages: [...history, { role: 'user', content }],
-        }).withResponse();
+        await this.aiUsageService.assertAiBudgetAllowed(userId);
 
-        const response = result.data;
-        const headerUsage = this.aiUsageService.extractUsageFromHeaders(
-          result.response.headers,
-        );
-        const bodyUsage = this.aiUsageService.extractUsageFromAnthropicResponse(response);
+        try {
+          const history = (chat.messages ?? []).map((m) => ({
+            role:
+              m.sender === MessageSender.USER
+                ? ('user' as const)
+                : ('assistant' as const),
+            content: m.content,
+          }));
 
-        inputTokens = bodyUsage.inputTokens || headerUsage.inputTokens;
-        outputTokens = bodyUsage.outputTokens || headerUsage.outputTokens;
+          const systemInstruction = getSystemPrompt(chat.type);
 
-        const textBlock = response.content.find(
-          (block) => block.type === 'text',
-        );
-        responseText = textBlock?.type === 'text' ? textBlock.text : '';
-      } catch (error) {
-        console.error('Anthropic API Error:', error);
-        throw new ServiceUnavailableException(
-          'I am having trouble connecting to the AI right now.',
-        );
+          const result = await this.anthropic.messages.create({
+            model: AI_MODEL,
+            max_tokens: 1024,
+            system: systemInstruction || undefined,
+            messages: [...history, { role: 'user', content: trimmedContent }],
+          }).withResponse();
+
+          const response = result.data;
+          const headerUsage = this.aiUsageService.extractUsageFromHeaders(
+            result.response.headers,
+          );
+          const bodyUsage = this.aiUsageService.extractUsageFromAnthropicResponse(response);
+
+          inputTokens = bodyUsage.inputTokens || headerUsage.inputTokens;
+          outputTokens = bodyUsage.outputTokens || headerUsage.outputTokens;
+
+          const textBlock = response.content.find(
+            (block) => block.type === 'text',
+          );
+          responseText = textBlock?.type === 'text' ? textBlock.text : '';
+        } catch (error) {
+          console.error('Anthropic API Error:', error);
+          throw new ServiceUnavailableException(
+            'I am having trouble connecting to the AI right now.',
+          );
+        }
       }
 
       const userMessage = manager.create(Message, {
-        chat,
         chatId: chat.id,
         sender: MessageSender.USER,
-        content,
+        content: trimmedContent,
       });
       await manager.save(Message, userMessage);
 
       const aiMessage = manager.create(Message, {
-        chat,
         chatId: chat.id,
         sender: MessageSender.AI,
         content: responseText,
@@ -160,8 +180,6 @@ export class ChatService {
         newUserMessageCount,
         manager,
       );
-
-      const limit = getUserMessageLimit(chat.type);
 
       return {
         chatId: chat.id,

@@ -210,8 +210,8 @@ export class TreatmentService {
       return { messagesRemaining };
     }
 
+    await chatRepo.update(chat.id, { status: ChatStatus.COMPLETED });
     chat.status = ChatStatus.COMPLETED;
-    await chatRepo.save(chat);
 
     if (chat.type === ChatType.INTAKE_ASSESSMENT && chat.treatmentPlanId) {
       const plan = await planRepo.findOne({

@@ -181,6 +181,16 @@ Download PDF:
 GET /report/download-final?userId=<patient-uuid>
 ```
 
+## Mood Scanning During Chat
+
+While a patient has an active chat session (intake or assigned section), the frontend captures webcam frames every **3 seconds** and sends them to `POST /mood/analyze`. The backend proxies images to the Hugging Face FER API and stores predictions in `emotion_snapshots`.
+
+- **Cap:** 50 accepted snapshots per `chatId` (rejected frames such as "no face detected" do not count)
+- **Scope:** Each intake chat and each section chat has its own 50-scan budget
+- **Doctor view:** `GET /mood/patient/:userId/summary` returns per-chat dominant emotion and scan counts
+
+Mood capture runs only when the camera is on, a `chatId` exists, and the session is not complete or waiting for doctor assignment.
+
 ## Eligibility Flags
 
 | Flag | Condition |
@@ -197,6 +207,7 @@ GET /report/download-final?userId=<patient-uuid>
 - `clinical_reports` — Persisted initial and final reports
 - `chat` — Extended with `treatmentPlanId`, `sectionAssignmentId`, `status`
 - `message` — Unchanged
+- `emotion_snapshots` — Facial emotion predictions per chat session (50 accepted cap per `chatId`)
 
 ## Error Cases
 

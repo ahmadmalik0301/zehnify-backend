@@ -29,15 +29,16 @@ Create a new user account.
     "lastName": "Doe",
     "email": "john.doe@umt.edu.pk",
     "password": "securePassword123",
-    "role": "user",
-    "dateOfBirth": "2000-01-01"
+    "dateOfBirth": "2000-01-01",
+    "acceptedTerms": true
   }
   ```
 - **Constraints:**
   - `email`: Must end with `@umt.edu.pk`.
   - `password`: Minimum 8 characters.
-  - `role`: One of `user`, `doctor`, or `admin`.
   - `dateOfBirth`: ISO Date string.
+  - `acceptedTerms`: Must be `true` — records acceptance timestamp on the user.
+  - All signups are created with role `user` (patient). Admins promote users to `doctor` via `PATCH /users/:id`.
 - **Response:** `201 Created`
   Returns `access_token` and user profile.
 
@@ -236,7 +237,134 @@ Requires `Authorization: Bearer <access_token>` and role `doctor` or `admin`.
 
 ---
 
-## 6. Admin User Management (Admin Only)
+## 6. Mood Analytics
+
+During active chat sessions, the frontend captures webcam frames every 3 seconds and sends them for facial emotion analysis. Up to **50 accepted snapshots** are stored per `chatId`. Rejected frames (e.g. no face detected) are saved for debugging but do not count toward the cap.
+
+### Analyze Frame
+- **Endpoint:** `POST /mood/analyze`
+- **Headers:** `Authorization: Bearer <access_token>`
+- **Body:** `multipart/form-data`
+  - `file` — JPEG or PNG image (max 2MB)
+  - `chatId` — UUID of the active chat session
+- **Response:**
+  ```json
+  {
+    "capped": false,
+    "scansUsed": 12,
+    "scansLimit": 50,
+    "snapshot": {
+      "id": "uuid",
+      "chatId": "uuid",
+      "accepted": true,
+      "reason": "ok",
+      "prediction": "happy",
+      "confidence": 0.6356,
+      "allEmotions": { "happy": 0.63, "neutral": 0.22 },
+      "sequenceNumber": 12,
+      "createdAt": "2026-07-11T12:00:00.000Z"
+    }
+  }
+  ```
+- When the 50 accepted snapshot cap is reached, `capped: true` and `snapshot: null`.
+
+### List Chat Snapshots
+- **Endpoint:** `GET /mood/chat/:chatId`
+- **Roles:** Doctor, Admin
+
+### Chat Mood Summary
+- **Endpoint:** `GET /mood/chat/:chatId/summary`
+- **Roles:** Doctor, Admin
+- **Response:** `dominantEmotion`, `averageConfidence`, `emotionDistribution`, `averageEmotions`, `acceptedCount`, `totalAttempts`, `scansLimit`, `latestSnapshot`
+
+### Patient Mood Insights Dashboard
+- **Endpoint:** `GET /mood/patient/:userId/insights`
+- **Roles:** Doctor, Admin
+- **Response:**
+  ```json
+  {
+    "overall": {
+      "totalScans": 42,
+      "totalSessions": 2,
+      "dominantEmotion": "neutral",
+      "happinessScore": 38,
+      "averageConfidence": 62,
+      "emotionDistribution": { "happy": 10, "neutral": 20, "sad": 12 }
+    },
+    "sessions": [
+      {
+        "chatId": "uuid",
+        "chatTitle": "Intake Assessment",
+        "chatType": 1,
+        "chatStatus": "completed",
+        "startedAt": "2026-07-11T12:00:00.000Z",
+        "dominantEmotion": "neutral",
+        "happinessScore": 35,
+        "averageConfidence": 0.58,
+        "acceptedCount": 18,
+        "emotionDistribution": {},
+        "averageEmotions": { "happy": 0.32, "sad": 0.21 },
+        "timeline": [
+          {
+            "scan": 1,
+            "label": "Scan 1",
+            "prediction": "neutral",
+            "confidence": 58,
+            "happiness": 22,
+            "neutral": 61,
+            "sad": 8,
+            "angry": 2,
+            "createdAt": "2026-07-11T12:00:03.000Z"
+          }
+        ]
+      }
+    ]
+  }
+  ```
+
+### Patient Mood Summaries (Doctor/Admin)
+- **Endpoint:** `GET /mood/patient/:userId/summary`
+- **Roles:** `doctor`, `admin`
+- **Response:** Array of per-chat summaries with `chatTitle`, `chatType`, `chatStatus`, and aggregated mood data.
+
+**Environment:** `MOOD_API_URL` — Hugging Face FER API endpoint (default: `https://mhs1010-fer-emotion-api.hf.space/predict`)
+
+---
+
+## 7. Wellness Articles
+
+### List Published Articles
+- **Endpoint:** `GET /articles`
+- **Roles:** Any authenticated user (patients read in Wellness Library)
+- **Response:** Array with `title`, `excerpt`, `type`, `readTimeMinutes`, `author` (`firstName`, `lastName`)
+
+### Get Article
+- **Endpoint:** `GET /articles/:id`
+- **Roles:** Any authenticated user
+- **Response:** Full article including `content`
+
+### List My Articles
+- **Endpoint:** `GET /articles/mine`
+- **Roles:** `doctor`, `admin`
+
+### Create Article
+- **Endpoint:** `POST /articles`
+- **Roles:** `doctor`, `admin`
+- **Body:** `{ "title", "excerpt", "content", "type"?: "article"|"guide", "readTimeMinutes"?: number, "published"?: boolean }`
+
+### Update Article
+- **Endpoint:** `PATCH /articles/:id`
+- **Roles:** `doctor`, `admin` (own articles only)
+
+### Delete Article
+- **Endpoint:** `DELETE /articles/:id`
+- **Roles:** `doctor`, `admin` (own articles only)
+
+**Seed data:** On first startup (empty table), 4 health articles are auto-seeded and attributed to the first doctor/admin account.
+
+---
+
+## 8. Admin User Management (Admin Only)
 
 ### Get All Users
 - **Endpoint:** `GET /users`
@@ -250,7 +378,7 @@ Requires `Authorization: Bearer <access_token>` and role `doctor` or `admin`.
 
 ---
 
-## 7. Background Jobs
+## 9. Background Jobs
 
 ### Send Email Job
 - **Endpoint:** `POST /jobs/email`
@@ -260,7 +388,7 @@ Welcome emails are sent automatically on signup.
 
 ---
 
-## 8. Utility / Health
+## 10. Utility / Health
 - **GET `/`**: Returns a simple hello message.
 - **GET `/redis-test`**: Verifies Redis connectivity.
 
@@ -272,6 +400,7 @@ See `.env.example` for all required variables including:
 - `DB_*` — PostgreSQL (Aiven)
 - `REDIS_URL` — Upstash Redis
 - `AI_KEY` — Anthropic API key (Claude Haiku 4.5)
+- `MOOD_API_URL` — Hugging Face facial emotion API
 - `AT_SECRET` — JWT secret (access token, 1-day expiry)
 - `MAIL_*` — SMTP email
 - `FRONTEND_URL` — Frontend URL for email links

@@ -1,5 +1,4 @@
-import { IsEmail, IsNotEmpty, IsString, MinLength, Matches, IsDateString, IsEnum } from 'class-validator';
-import { UserRole } from '../../user/user.entity';
+import { IsEmail, IsNotEmpty, IsString, MinLength, Matches, IsDateString, IsBoolean, Equals } from 'class-validator';
 
 export class SignupDto {
     @IsNotEmpty()
@@ -23,10 +22,10 @@ export class SignupDto {
     password: string;
 
     @IsNotEmpty()
-    @IsEnum(UserRole)
-    role: UserRole;
-
-    @IsNotEmpty()
     @IsDateString()
     dateOfBirth: Date;
+
+    @IsBoolean()
+    @Equals(true, { message: 'You must accept the Terms & Conditions' })
+    acceptedTerms: boolean;
 }

@@ -13,6 +13,8 @@ import { AppService } from './app.service';
 import { ReportModule } from './report/report.module';
 import { TreatmentModule } from './treatment/treatment.module';
 import { JournalModule } from './journal/journal.module';
+import { MoodModule } from './mood/mood.module';
+import { ArticleModule } from './article/article.module';
 
 @Module({
   imports: [
@@ -45,6 +47,8 @@ import { JournalModule } from './journal/journal.module';
     ReportModule,
     TreatmentModule,
     JournalModule,
+    MoodModule,
+    ArticleModule,
   ],
   controllers: [AppController],
   providers: [AppService],

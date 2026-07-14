@@ -15,23 +15,38 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
             clientSecret: configService.getOrThrow('GOOGLE_CLIENT_SECRET'),
             callbackURL: configService.getOrThrow('GOOGLE_CALLBACK_URL'),
             scope: ['email', 'profile'],
+            state: false,
         });
     }
 
     async validate(
-        accessToken: string,
-        refreshToken: string,
+        _accessToken: string,
+        _refreshToken: string,
         profile: any,
         done: VerifyCallback,
-    ): Promise<any> {
-        const { name, emails, photos } = profile;
-        const user = await this.authService.validateGoogleUser({
-            email: emails[0].value,
-            firstName: name.givenName,
-            lastName: name.familyName,
-            picture: photos[0].value,
-            googleId: profile.id,
-        });
-        done(null, user);
+    ): Promise<void> {
+        try {
+            const { name, emails, photos } = profile;
+            const email = emails?.[0]?.value;
+
+            if (!email) {
+                done(new Error('Google account has no email address.'), undefined);
+                return;
+            }
+
+            const displayName = (profile.displayName as string) || 'User';
+            const nameParts = displayName.trim().split(/\s+/);
+
+            const user = await this.authService.validateGoogleUser({
+                email,
+                firstName: name?.givenName || nameParts[0] || 'User',
+                lastName: name?.familyName || nameParts.slice(1).join(' ') || '',
+                picture: photos?.[0]?.value || '',
+                googleId: profile.id,
+            });
+            done(null, user);
+        } catch (error) {
+            done(error as Error, undefined);
+        }
     }
 }

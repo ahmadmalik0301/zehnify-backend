@@ -15,6 +15,7 @@ export class UserController {
     ) { }
 
     @Get('me/ai-usage')
+    @Roles(UserRole.ADMIN, UserRole.DOCTOR)
     async getMyAiUsage(@GetCurrentUserId() userId: string) {
         return this.aiUsageService.getUserUsage(userId);
     }
@@ -36,7 +37,7 @@ export class UserController {
     async update(
         @Param('id') id: string,
         @Body() updateData: Partial<User>
-    ): Promise<void> {
+    ): Promise<User> {
         return this.userService.update(id, updateData);
     }
 

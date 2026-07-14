@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { User, UserRole } from './user.entity';
@@ -17,16 +17,23 @@ export class UserService {
 
   async findAll(): Promise<any[]> {
     const users = await this.userRepository.find({
-      where: { role: UserRole.USER },
       order: { createdAt: 'DESC' },
     });
 
     return Promise.all(
       users.map(async (user) => {
-        const status = await this.treatmentService.getPatientStatus(user.id);
-        return {
+        const base = {
           ...user,
           aiUsage: this.aiUsageService.toSummary(user.aiUsage),
+        };
+
+        if (user.role !== UserRole.USER) {
+          return base;
+        }
+
+        const status = await this.treatmentService.getPatientStatus(user.id);
+        return {
+          ...base,
           treatmentStatus: status.status,
           intakeComplete: status.intakeProgress?.complete ?? false,
           reportGeneratable: status.reportGeneratable,
@@ -59,20 +66,18 @@ export class UserService {
     return this.userRepository.findOne({ where: { id } });
   }
 
-  async update(id: string, updateData: Partial<User>): Promise<void> {
-    const {
-      reportGeneratable,
-      treatmentStatus,
-      intakeComplete,
-      hasInitialReport,
-      sectionsAssigned,
-      sectionsComplete,
-      finalReportGeneratable,
-      completionPercentage,
-      aiUsage,
-      ...data
-    } = updateData as any;
-    await this.userRepository.update(id, data);
+  async update(id: string, updateData: Partial<User>): Promise<User> {
+    const allowed: Partial<User> = {};
+    if (updateData.firstName !== undefined) allowed.firstName = updateData.firstName;
+    if (updateData.lastName !== undefined) allowed.lastName = updateData.lastName;
+    if (updateData.role !== undefined) allowed.role = updateData.role;
+
+    await this.userRepository.update(id, allowed);
+    const user = await this.findOne(id);
+    if (!user) {
+      throw new NotFoundException('User not found.');
+    }
+    return user;
   }
 
   async remove(id: string): Promise<void> {

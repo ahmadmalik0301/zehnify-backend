@@ -28,8 +28,9 @@ export class AuthService {
             passwordHash: hash,
             firstName: dto.firstName,
             lastName: dto.lastName,
-            role: dto.role,
+            role: UserRole.USER,
             dateOfBirth: dto.dateOfBirth,
+            acceptedTermsAt: new Date(),
         });
 
         const access_token = await this.createAccessToken(
@@ -88,6 +89,12 @@ export class AuthService {
         googleId: string;
         picture: string;
     }): Promise<AuthResponse> {
+        if (!details.email.endsWith('@umt.edu.pk')) {
+            throw new ForbiddenException(
+                'Only UMT email addresses (@umt.edu.pk) are allowed.',
+            );
+        }
+
         let user = await this.userService.findByEmail(details.email);
 
         if (user) {
@@ -99,6 +106,7 @@ export class AuthService {
                 lastName: details.lastName,
                 googleId: details.googleId,
                 role: UserRole.USER,
+                acceptedTermsAt: new Date(),
             });
 
             await this.queueWelcomeEmail(user.email, user.firstName);
@@ -132,7 +140,7 @@ export class AuthService {
             'http://localhost:5173';
 
         try {
-            await this.jobService.sendWelcomeEmail(email, firstName, frontendUrl);
+            await this.jobService.sendWelcomeEmail(email, firstName, `${frontendUrl.replace(/\/$/, '')}/app`);
         } catch (error) {
             console.error('Failed to queue welcome email:', error);
         }

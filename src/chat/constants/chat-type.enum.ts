@@ -1,3 +1,8 @@
+import {
+  INTAKE_USER_MESSAGE_LIMIT,
+  SECTION_USER_MESSAGE_LIMIT,
+} from './chat-limits';
+
 export enum ChatType {
   INTAKE_ASSESSMENT = 1,
   MOOD_EMOTIONAL_AWARENESS = 2,
@@ -7,8 +12,10 @@ export enum ChatType {
   RELAPSE_PREVENTION_GOALS = 6,
 }
 
-export const INTAKE_USER_MESSAGE_LIMIT = 15;
-export const SECTION_USER_MESSAGE_LIMIT = 20;
+export {
+  INTAKE_USER_MESSAGE_LIMIT,
+  SECTION_USER_MESSAGE_LIMIT,
+} from './chat-limits';
 
 export const ASSIGNABLE_SECTION_TYPES = [
   ChatType.MOOD_EMOTIONAL_AWARENESS,
@@ -32,4 +39,11 @@ export function getUserMessageLimit(type: ChatType): number {
     return INTAKE_USER_MESSAGE_LIMIT;
   }
   return SECTION_USER_MESSAGE_LIMIT;
+}
+
+export function getSessionCompleteMessage(type: ChatType): string {
+  if (type === ChatType.INTAKE_ASSESSMENT) {
+    return 'Your intake assessment is complete. A doctor will review everything you have shared. In 24 hours your report will be generated and shared with you — there is nothing else you need to do right now.';
+  }
+  return 'This section is complete. A doctor will review your progress. You can return to your dashboard or continue with your next assigned section when ready.';
 }

@@ -1,7 +1,8 @@
-import { Controller, Post, Body, Get, UseGuards, Query, Req, BadRequestException } from '@nestjs/common';
+import { Controller, Post, Body, Get, UseGuards, Query, BadRequestException } from '@nestjs/common';
 import { ChatService } from './chat.service';
 import { GetCurrentUserId } from '../common/decorators';
 import { AtGuard } from '../common/guards';
+import { SendMessageDto } from './dto/send-message.dto';
 
 @UseGuards(AtGuard)
 @Controller('chat')
@@ -11,12 +12,16 @@ export class ChatController {
     @Post('message')
     async sendMessage(
         @GetCurrentUserId() userId: string,
-        @Body() body: { chatId?: string; type: number; content: string },
+        @Body() body: SendMessageDto,
     ) {
-        if (!body.content) throw new BadRequestException('Content is required');
         if (!body.type && !body.chatId) throw new BadRequestException('Type is required for new chat');
 
-        return this.chatService.sendMessage(userId, body.chatId, body.type, body.content);
+        return this.chatService.sendMessage(
+            userId,
+            body.chatId,
+            body.type ?? 0,
+            body.content,
+        );
     }
 
     @Get('history')

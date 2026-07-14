@@ -37,6 +37,9 @@ export class User {
     @Column({ type: 'date', nullable: true })
     dateOfBirth: Date;
 
+    @Column({ type: 'timestamptz', nullable: true })
+    acceptedTermsAt: Date | null;
+
     @Column({ type: 'varchar', nullable: true })
     hashedRefreshToken: string | null;
 
