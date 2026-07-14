@@ -1,6 +1,7 @@
 import { ExecutionContext, Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuthGuard } from '@nestjs/passport';
+import { getFrontendUrl } from '../../common/constants/app-urls';
 
 @Injectable()
 export class GoogleOAuthGuard extends AuthGuard('google') {
@@ -9,9 +10,7 @@ export class GoogleOAuthGuard extends AuthGuard('google') {
   }
 
   getAuthenticateOptions(_context: ExecutionContext) {
-    const frontendUrl = (
-      this.configService.get<string>('FRONTEND_URL') || 'http://localhost:5173'
-    ).replace(/\/$/, '');
+    const frontendUrl = getFrontendUrl(this.configService);
 
     return {
       session: false,

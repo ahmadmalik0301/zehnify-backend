@@ -8,6 +8,7 @@ import { AuthDto } from './dto/auth.dto';
 import { AuthResponse } from './types';
 import { JobService } from '../job/job.producer';
 import { UserRole } from '../user/user.entity';
+import { getFrontendUrl } from '../common/constants/app-urls';
 
 @Injectable()
 export class AuthService {
@@ -135,12 +136,10 @@ export class AuthService {
     }
 
     private async queueWelcomeEmail(email: string, firstName: string) {
-        const frontendUrl =
-            this.configService.get<string>('FRONTEND_URL') ||
-            'http://localhost:5173';
+        const frontendUrl = getFrontendUrl(this.configService);
 
         try {
-            await this.jobService.sendWelcomeEmail(email, firstName, `${frontendUrl.replace(/\/$/, '')}/app`);
+            await this.jobService.sendWelcomeEmail(email, firstName, `${frontendUrl}/app`);
         } catch (error) {
             console.error('Failed to queue welcome email:', error);
         }

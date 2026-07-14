@@ -12,6 +12,7 @@ import {
   MOOD_SNAPSHOT_LIMIT_PER_CHAT,
   MOOD_API_COOLDOWN_RETRY_MS,
 } from './constants';
+import { getMoodApiUrl } from '../common/constants/app-urls';
 
 class MoodApiCooldownError extends Error {
   constructor() {
@@ -345,9 +346,7 @@ export class MoodService {
   }
 
   private async callHfApi(file: Express.Multer.File): Promise<HfEmotionResponse> {
-    const apiUrl =
-      this.configService.get<string>('MOOD_API_URL') ||
-      'https://mhs1010-fer-emotion-api.hf.space/predict';
+    const apiUrl = getMoodApiUrl(this.configService);
 
     const formData = new FormData();
     const blob = new Blob([new Uint8Array(file.buffer)], {

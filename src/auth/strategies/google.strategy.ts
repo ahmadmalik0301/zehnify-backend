@@ -3,6 +3,7 @@ import { Strategy, VerifyCallback } from 'passport-google-oauth20';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuthService } from '../auth.service';
+import { getGoogleCallbackUrl } from '../../common/constants/app-urls';
 
 @Injectable()
 export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
@@ -13,7 +14,7 @@ export class GoogleStrategy extends PassportStrategy(Strategy, 'google') {
         super({
             clientID: configService.getOrThrow('GOOGLE_CLIENT_ID'),
             clientSecret: configService.getOrThrow('GOOGLE_CLIENT_SECRET'),
-            callbackURL: configService.getOrThrow('GOOGLE_CALLBACK_URL'),
+            callbackURL: getGoogleCallbackUrl(configService),
             scope: ['email', 'profile'],
             state: false,
         });

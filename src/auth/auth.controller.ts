@@ -8,6 +8,7 @@ import type { Response } from 'express';
 import { AtGuard } from '../common/guards';
 import { GetCurrentUserId } from '../common/decorators';
 import { GoogleOAuthGuard } from './guards/google-oauth.guard';
+import { getFrontendUrl } from '../common/constants/app-urls';
 
 @Controller('auth')
 export class AuthController {
@@ -39,9 +40,7 @@ export class AuthController {
     @Get('google/callback')
     googleAuthRedirect(@Req() req, @Res() res: Response) {
         const auth = req.user as AuthResponse | undefined;
-        const frontendUrl = (
-            this.configService.get<string>('FRONTEND_URL') || 'http://localhost:5173'
-        ).replace(/\/$/, '');
+        const frontendUrl = getFrontendUrl(this.configService);
 
         if (!auth?.access_token || !auth?.user) {
             return res.redirect(
