@@ -10,6 +10,7 @@ import { Chat } from '../chat/entities/chat.entity';
 import { Message } from '../chat/entities/message.entity';
 import { User } from '../user/user.entity';
 import { AiModule } from '../ai/ai.module';
+import { NotificationModule } from '../notification/notification.module';
 
 @Module({
   imports: [
@@ -22,6 +23,7 @@ import { AiModule } from '../ai/ai.module';
       User,
     ]),
     AiModule,
+    NotificationModule,
   ],
   controllers: [TreatmentController, DoctorController],
   providers: [TreatmentService],

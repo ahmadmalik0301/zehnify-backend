@@ -20,6 +20,7 @@ import { Message, MessageSender } from '../chat/entities/message.entity';
 import { User, UserRole } from '../user/user.entity';
 import { SectionAssignmentItemDto } from './dto/assign-sections.dto';
 import { AiUsageService } from '../ai/ai-usage.service';
+import { NotificationService } from '../notification/notification.service';
 
 @Injectable()
 export class TreatmentService {
@@ -37,6 +38,7 @@ export class TreatmentService {
     @InjectRepository(User)
     private userRepository: Repository<User>,
     private aiUsageService: AiUsageService,
+    private notificationService: NotificationService,
   ) {}
 
   async getOrCreateActivePlan(patientId: string): Promise<TreatmentPlan> {
@@ -485,13 +487,13 @@ export class TreatmentService {
       }),
     );
 
-    await this.sectionAssignmentRepository.save(assignments);
+    const savedAssignments = await this.sectionAssignmentRepository.save(assignments);
 
     plan.doctorId = doctorId;
     plan.status = TreatmentPlanStatus.SECTIONS_ASSIGNED;
     await this.treatmentPlanRepository.save(plan);
 
-    return assignments.map((a) => ({
+    const mapped = savedAssignments.map((a) => ({
       id: a.id,
       sectionType: a.sectionType,
       sectionLabel: CHAT_TYPE_LABELS[a.sectionType],
@@ -499,6 +501,19 @@ export class TreatmentService {
       sortOrder: a.sortOrder,
       doctorNotes: a.doctorNotes,
     }));
+
+    await this.notificationService.createSectionAssignedNotification(
+      patientId,
+      doctorId,
+      mapped.map((a) => ({
+        id: a.id,
+        sectionType: a.sectionType,
+        sectionLabel: a.sectionLabel,
+      })),
+      plan.id,
+    );
+
+    return mapped;
   }
 
   async getDoctorPatients() {

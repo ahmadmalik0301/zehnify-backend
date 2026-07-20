@@ -15,6 +15,7 @@ import { TreatmentModule } from './treatment/treatment.module';
 import { JournalModule } from './journal/journal.module';
 import { MoodModule } from './mood/mood.module';
 import { ArticleModule } from './article/article.module';
+import { NotificationModule } from './notification/notification.module';
 
 @Module({
   imports: [
@@ -49,6 +50,7 @@ import { ArticleModule } from './article/article.module';
     JournalModule,
     MoodModule,
     ArticleModule,
+    NotificationModule,
   ],
   controllers: [AppController],
   providers: [AppService],

@@ -37,23 +37,31 @@ export class ReportService {
     try {
       await this.aiUsageService.assertAiBudgetAllowed(patientId);
 
+      const today = new Date().toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      });
+
       const prompt = `
-You are a professional senior clinical psychiatrist. Review the following intake conversation transcript between a patient and an AI therapist.
+You are a senior clinical psychiatrist. Review the intake transcript and write a clinical summary.
 
-Based on the text, generate a comprehensive, professional clinical summary report.
-The report should include:
-1. Patient's primary concerns and symptoms.
-2. Emotional state and behavioral observations.
-3. Potential risk factors (if any).
-4. Provisional assessment or insights.
-5. Recommended next steps or therapeutic focus.
+Required sections (use ## headings exactly like these titles):
+## Patient Identification & Presentation
+## Primary Concerns and Symptoms
+## Emotional State and Behavioral Observations
+## Risk Factors
+## Provisional Assessment
+## Recommended Next Steps
 
-Format the output as professional markdown suitable for PDF rendering. Use:
-- ## for main sections and ### for subsections
-- Bullet lists with - for observations
-- Numbered lists for recommended steps
-- **bold** for key clinical terms
-- Short paragraphs (avoid walls of text)
+Formatting rules for clean PDF rendering:
+- Use real calendar date "${today}" — never write placeholders like [Current Date]
+- Use ### for subsections only
+- Use "- " bullet lists; keep each bullet on one line as: - **Label:** description
+- Use numbered lists only under Recommended Next Steps
+- Prefer short paragraphs; avoid tables and nested lists deeper than one level
+- Do not invent patient demographics not present in the transcript
+- Output markdown only — no preamble or closing remarks
 
 TRANSCRIPT:
 ${fullTranscript}
@@ -90,23 +98,31 @@ ${fullTranscript}
     try {
       await this.aiUsageService.assertAiBudgetAllowed(patientId);
 
+      const today = new Date().toLocaleDateString('en-US', {
+        year: 'numeric',
+        month: 'long',
+        day: 'numeric',
+      });
+
       const prompt = `
-You are a professional senior clinical psychiatrist. Review the following complete treatment transcript for a patient, including their intake assessment and all completed therapeutic section sessions.
+You are a senior clinical psychiatrist. Review the full treatment transcript and write a final clinical report.
 
-Generate a comprehensive final treatment report with:
-1. Executive Summary
-2. Intake Assessment Findings
-3. Section-by-Section Breakdown (one section per therapeutic module in the transcript)
-4. Overall Progress and Changes Observed
-5. Remaining Risk Factors (if any)
-6. Recommended Follow-up and Maintenance Plan
+Required sections (use ## headings exactly like these titles):
+## Executive Summary
+## Intake Assessment Findings
+## Section-by-Section Breakdown
+## Overall Progress and Changes Observed
+## Remaining Risk Factors
+## Recommended Follow-up and Maintenance Plan
 
-Format the output as professional markdown suitable for PDF rendering. Use:
-- ## for main sections and ### for subsections
-- Bullet lists with - for findings
-- Numbered lists for follow-up steps
-- **bold** for key clinical terms
-- Short paragraphs (avoid walls of text)
+Formatting rules for clean PDF rendering:
+- Use real calendar date "${today}" — never write placeholders like [Current Date]
+- Use ### for each therapeutic module under Section-by-Section Breakdown
+- Use "- " bullet lists; keep each bullet on one line as: - **Label:** description
+- Use numbered lists only for follow-up steps
+- Prefer short paragraphs; avoid tables and nested lists deeper than one level
+- Do not invent clinical facts not supported by the transcript
+- Output markdown only — no preamble or closing remarks
 
 FULL TREATMENT TRANSCRIPT:
 ${fullTranscript}
@@ -162,7 +178,8 @@ ${fullTranscript}
       : (await this.generateInitialReport(patientId, doctorId)).report;
 
     return renderMarkdownToPdf(report, {
-      title: 'ZEHNIFY INTAKE CLINICAL SUMMARY',
+      title: 'Intake Clinical Summary',
+      subtitle: 'AI-assisted clinical documentation',
       reportId: latest?.id,
     });
   }
@@ -178,7 +195,8 @@ ${fullTranscript}
       : (await this.generateFinalReport(patientId, doctorId)).report;
 
     return renderMarkdownToPdf(report, {
-      title: 'ZEHNIFY COMPREHENSIVE TREATMENT REPORT',
+      title: 'Comprehensive Treatment Report',
+      subtitle: 'AI-assisted clinical documentation',
       reportId: latest?.id,
     });
   }
