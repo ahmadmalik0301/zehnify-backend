@@ -10,20 +10,16 @@ import { Repository, DataSource } from 'typeorm';
 import { Chat } from './entities/chat.entity';
 import { Message, MessageSender } from './entities/message.entity';
 import { ConfigService } from '@nestjs/config';
-import Anthropic from '@anthropic-ai/sdk';
 import { ChatType, getUserMessageLimit, getSessionCompleteMessage } from './constants/chat-type.enum';
 import { ChatStatus } from './constants/chat-status.enum';
 import { getSystemPrompt } from './prompts';
 import { TreatmentService } from '../treatment/treatment.service';
 import { AiUsageService } from '../ai/ai-usage.service';
+import { GeminiService } from '../ai/gemini.service';
 import { getUserInputMaxLength } from '../common/pipes/user-input-max-length.pipe';
-
-const AI_MODEL = 'claude-haiku-4-5';
 
 @Injectable()
 export class ChatService {
-  private anthropic: Anthropic;
-
   constructor(
     @InjectRepository(Chat)
     private chatRepository: Repository<Chat>,
@@ -33,14 +29,8 @@ export class ChatService {
     private dataSource: DataSource,
     private treatmentService: TreatmentService,
     private aiUsageService: AiUsageService,
-  ) {
-    const apiKey = this.configService.get<string>('AI_KEY');
-    if (apiKey) {
-      this.anthropic = new Anthropic({ apiKey });
-    } else {
-      console.error('AI_KEY not found in environment variables');
-    }
-  }
+    private geminiService: GeminiService,
+  ) {}
 
   async sendMessage(
     userId: string,
@@ -109,45 +99,35 @@ export class ChatService {
       if (isFinalMessage) {
         responseText = getSessionCompleteMessage(chat.type);
       } else {
-        if (!this.anthropic) {
+        if (!this.geminiService.isConfigured()) {
           throw new InternalServerErrorException('AI Service not configured');
         }
-
-        await this.aiUsageService.assertAiBudgetAllowed(userId);
 
         try {
           const history = (chat.messages ?? []).map((m) => ({
             role:
               m.sender === MessageSender.USER
                 ? ('user' as const)
-                : ('assistant' as const),
+                : ('model' as const),
             content: m.content,
           }));
 
           const systemInstruction = getSystemPrompt(chat.type);
 
-          const result = await this.anthropic.messages.create({
-            model: AI_MODEL,
-            max_tokens: 1024,
-            system: systemInstruction || undefined,
-            messages: [...history, { role: 'user', content: trimmedContent }],
-          }).withResponse();
+          const result = await this.geminiService.generateText({
+            systemInstruction: systemInstruction || undefined,
+            maxOutputTokens: 1024,
+            messages: [
+              ...history,
+              { role: 'user', content: trimmedContent },
+            ],
+          });
 
-          const response = result.data;
-          const headerUsage = this.aiUsageService.extractUsageFromHeaders(
-            result.response.headers,
-          );
-          const bodyUsage = this.aiUsageService.extractUsageFromAnthropicResponse(response);
-
-          inputTokens = bodyUsage.inputTokens || headerUsage.inputTokens;
-          outputTokens = bodyUsage.outputTokens || headerUsage.outputTokens;
-
-          const textBlock = response.content.find(
-            (block) => block.type === 'text',
-          );
-          responseText = textBlock?.type === 'text' ? textBlock.text : '';
+          inputTokens = result.inputTokens;
+          outputTokens = result.outputTokens;
+          responseText = result.text;
         } catch (error) {
-          console.error('Anthropic API Error:', error);
+          console.error('Gemini API Error:', error);
           throw new ServiceUnavailableException(
             'I am having trouble connecting to the AI right now.',
           );

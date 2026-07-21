@@ -1,8 +1,12 @@
 import { Test, TestingModule } from '@nestjs/testing';
-import { ConfigService } from '@nestjs/config';
 import { ReportService } from './report.service';
 import { TreatmentService } from '../treatment/treatment.service';
 import { AiUsageService } from '../ai/ai-usage.service';
+import { GeminiService } from '../ai/gemini.service';
+
+jest.mock('./markdown-pdf.renderer', () => ({
+  renderMarkdownToPdf: jest.fn(),
+}));
 
 describe('ReportService', () => {
   let service: ReportService;
@@ -16,17 +20,16 @@ describe('ReportService', () => {
           useValue: {},
         },
         {
-          provide: ConfigService,
+          provide: AiUsageService,
           useValue: {
-            get: jest.fn(),
+            recordUsage: jest.fn(),
           },
         },
         {
-          provide: AiUsageService,
+          provide: GeminiService,
           useValue: {
-            extractUsageFromHeaders: jest.fn(),
-            extractUsageFromAnthropicResponse: jest.fn(),
-            recordUsage: jest.fn(),
+            isConfigured: jest.fn(),
+            generateText: jest.fn(),
           },
         },
       ],

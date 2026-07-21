@@ -1,27 +1,17 @@
 import { Injectable, InternalServerErrorException } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import Anthropic from '@anthropic-ai/sdk';
 import { TreatmentService } from '../treatment/treatment.service';
 import { ClinicalReportType } from '../treatment/constants/clinical-report-type.enum';
 import { AiUsageService } from '../ai/ai-usage.service';
+import { GeminiService } from '../ai/gemini.service';
 import { renderMarkdownToPdf } from './markdown-pdf.renderer';
-
-const AI_MODEL = 'claude-haiku-4-5';
 
 @Injectable()
 export class ReportService {
-  private anthropic: Anthropic;
-
   constructor(
     private treatmentService: TreatmentService,
-    private configService: ConfigService,
     private aiUsageService: AiUsageService,
-  ) {
-    const apiKey = this.configService.get<string>('AI_KEY');
-    if (apiKey) {
-      this.anthropic = new Anthropic({ apiKey });
-    }
-  }
+    private geminiService: GeminiService,
+  ) {}
 
   async generateInitialReport(
     patientId: string,
@@ -30,13 +20,11 @@ export class ReportService {
     const plan = await this.treatmentService.validateInitialReportEligible(patientId);
     const fullTranscript = await this.treatmentService.getIntakeTranscript(patientId);
 
-    if (!this.anthropic) {
+    if (!this.geminiService.isConfigured()) {
       throw new InternalServerErrorException('AI Service not configured');
     }
 
     try {
-      await this.aiUsageService.assertAiBudgetAllowed(patientId);
-
       const today = new Date().toLocaleDateString('en-US', {
         year: 'numeric',
         month: 'long',
@@ -91,13 +79,11 @@ ${fullTranscript}
     const fullTranscript =
       await this.treatmentService.getFullTreatmentTranscript(patientId);
 
-    if (!this.anthropic) {
+    if (!this.geminiService.isConfigured()) {
       throw new InternalServerErrorException('AI Service not configured');
     }
 
     try {
-      await this.aiUsageService.assertAiBudgetAllowed(patientId);
-
       const today = new Date().toLocaleDateString('en-US', {
         year: 'numeric',
         month: 'long',
@@ -145,26 +131,18 @@ ${fullTranscript}
   }
 
   private async callAI(prompt: string, patientId: string): Promise<string> {
-    const result = await this.anthropic.messages.create({
-      model: AI_MODEL,
-      max_tokens: 4096,
+    const result = await this.geminiService.generateText({
+      maxOutputTokens: 4096,
       messages: [{ role: 'user', content: prompt }],
-    }).withResponse();
-
-    const response = result.data;
-    const headerUsage = this.aiUsageService.extractUsageFromHeaders(
-      result.response.headers,
-    );
-    const bodyUsage = this.aiUsageService.extractUsageFromAnthropicResponse(response);
+    });
 
     await this.aiUsageService.recordUsage(
       patientId,
-      bodyUsage.inputTokens || headerUsage.inputTokens,
-      bodyUsage.outputTokens || headerUsage.outputTokens,
+      result.inputTokens,
+      result.outputTokens,
     );
 
-    const textBlock = response.content.find((block) => block.type === 'text');
-    return textBlock?.type === 'text' ? textBlock.text : '';
+    return result.text;
   }
 
   async generateInitialReportPDF(patientId: string, doctorId: string): Promise<Buffer> {

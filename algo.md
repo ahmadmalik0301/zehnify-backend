@@ -12,7 +12,7 @@ Pseudocode-style overview of how the web frontend, NestJS backend, AI module, tr
 │  (Vercel)       │   Bearer JWT           │  (Render)        │
 └────────┬────────┘                        └────────┬─────────┘
          │                                          │
-         │ Google OAuth start                       ├── Anthropic (Claude Haiku)
+         │ Google OAuth start                       ├── Google Gemini (Flash-Lite)
          └──────────────► Backend /auth/google      ├── Hugging Face Mood API
                                                     ├── Postgres (TypeORM)
                                                     └── Redis / BullMQ (email)
@@ -206,15 +206,14 @@ FUNCTION sendMessage(userId, chatId?, type, content):
       // section: assignment exists, unlocked, not completed
 
     IF userCount + 1 ≥ limit:
-      aiText ← cannedSessionCompleteMessage(type)   // NO Anthropic call
+      aiText ← cannedSessionCompleteMessage(type)   // NO Gemini call
     ELSE:
-      assertAiBudgetAllowed(userId)                 // see §6
-      history ← prior messages as Anthropic turns
-      response ← Anthropic.messages.create(
-        model: "claude-haiku-4-5",
-        system: getSystemPrompt(chat.type),
-        messages: history + user content,
-        max_tokens: 1024
+      history ← prior messages as Gemini user/model turns
+      response ← Gemini.generateContent(
+        model: GEMINI_MODEL,
+        systemInstruction: getSystemPrompt(chat.type),
+        contents: history + user content,
+        maxOutputTokens: 1024
       )
       aiText ← response text
       tokens ← response.usage
@@ -282,7 +281,7 @@ FUNCTION assignSections(doctorId, patientId, sections[1..5]):
 
 ---
 
-## 6. AI Usage & Budget Limits
+## 6. AI Usage Tracking
 
 ```
 Stored on User.aiUsage (JSONB):
@@ -292,16 +291,6 @@ Stored on User.aiUsage (JSONB):
 
 cost ← (tokens / 1_000_000) * ratePerMTok
   // rates from AI_INPUT_COST_PER_MTOK / AI_OUTPUT_COST_PER_MTOK
-
-FUNCTION assertAiBudgetAllowed(userId):   // before every Anthropic call
-  globalTotal ← SUM(all users.aiUsage.costs.total)
-  userTotal   ← user.aiUsage.costs.total
-  LOG "[AI Budget] Global: $globalTotal / $limit | User: $userTotal / $limit"
-
-  IF globalTotal ≥ AI_GLOBAL_COST_LIMIT_USD:   // default $5
-    FAIL 503 "AI usage limit reached. Please contact an administrator."
-  IF userTotal ≥ AI_USER_COST_LIMIT_USD:       // default $0.50
-    FAIL 503 same message
 
 FUNCTION recordUsage(userId, inTok, outTok):
   accumulate tokens + costs on user row
@@ -316,17 +305,15 @@ Used by: chat replies, initial report, final report.
 ```
 FUNCTION generateInitialReport(doctorId, patientId):
   REQUIRE intake message count ≥ intake limit
-  assertAiBudgetAllowed(patientId)
   transcript ← format intake chat
-  markdown ← Anthropic(clinical summary prompt, max_tokens=4096)
+  markdown ← Gemini(clinical summary prompt, maxOutputTokens=4096)
   save ClinicalReport(type=initial_intake)
   RETURN markdown
 
 FUNCTION generateFinalReport(...):
   REQUIRE all section assignments completed
-  assertAiBudgetAllowed(patientId)
   transcript ← intake + all sections + notes
-  markdown ← Anthropic(comprehensive report prompt)
+  markdown ← Gemini(comprehensive report prompt)
   save ClinicalReport(type=final_comprehensive)
 
 FUNCTION downloadPDF(report):
@@ -434,12 +421,10 @@ Welcome CTA link → FRONTEND_URL/app
 | Limit | Env | Default |
 |-------|-----|---------|
 | User input length | `USER_INPUT_MAX_LENGTH` | 200 |
-| Global AI spend | `AI_GLOBAL_COST_LIMIT_USD` | $5 |
-| Per-user AI spend | `AI_USER_COST_LIMIT_USD` | $0.50 |
 | Intake messages | `INTAKE_USER_MESSAGE_LIMIT` | 15 |
 | Section messages | `SECTION_USER_MESSAGE_LIMIT` | 20 |
 | Mood scans / chat | constant | 50 |
-| AI model | hardcoded | `claude-haiku-4-5` |
+| AI model | `GEMINI_MODEL` | `gemini-3.5-flash-lite` |
 
 ---
 

@@ -399,7 +399,8 @@ Welcome emails are sent automatically on signup.
 See `.env.example` for all required variables including:
 - `DB_*` — PostgreSQL (Aiven)
 - `REDIS_URL` — Upstash Redis
-- `AI_KEY` — Anthropic API key (Claude Haiku 4.5)
+- `GEMINI_API_KEY` — Google Gemini API key
+- `GEMINI_MODEL` — optional model override (defaults to `gemini-3.5-flash-lite`)
 - `MOOD_API_URL` — Hugging Face facial emotion API
 - `AT_SECRET` — JWT secret (access token, 1-day expiry)
 - `MAIL_*` — SMTP email
