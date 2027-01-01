@@ -1,98 +1,80 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Zehnify backend
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+The API behind [Zehnify](https://zehnify-frontend.vercel.app), a mental wellness app where an AI runs the chats and a doctor decides what happens next. It was the final year project of a team at UMT, Lahore, led by [Muhammad Ahmad](https://ahmad-portfolio-dev.netlify.app).
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+## How treatment works
 
-## Description
+1. The patient has an intake chat with the AI, 15 messages long.
+2. A doctor reads it and generates a first clinical report.
+3. The doctor assigns one to five guided sessions based on cognitive behavioural therapy, such as mood awareness or coping with stress.
+4. The patient works through them in order, 20 messages each. The next one unlocks when the last is finished.
+5. The doctor generates a final report. Both reports download as PDFs.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
-
-```bash
-$ npm install
+```mermaid
+flowchart LR
+  app[React app] -->|JWT| api[NestJS API]
+  api --> db[(PostgreSQL)]
+  api --> gemini[Gemini]
+  api --> mood[Emotion model on Hugging Face]
+  api --> queue[BullMQ on Redis]
+  queue --> mail[Email over SMTP]
 ```
 
-## Compile and run the project
+## What it does
+
+- **Accounts:** email and password or Google sign-in, for UMT addresses only. There are three roles: patient, doctor and admin.
+- **Chat:** six session types, each with its own prompt and message limit. The prompts tell the AI not to diagnose or give medication advice, and to share helpline numbers if someone mentions self-harm.
+- **Mood:** reads the emotion in a camera frame during a chat and gives doctors a summary for each patient.
+- **Reports:** Gemini writes them from the patient's chats, and PDFKit turns them into PDFs.
+- **Journal, articles and notifications:** patients keep notes, doctors publish articles, and doctors can message their patients.
+- **AI costs:** tokens and cost are recorded for each user.
+
+## Built with
+
+NestJS 11, TypeScript, PostgreSQL with TypeORM, Redis, BullMQ, Gemini, Passport, PDFKit and Nodemailer.
+
+## Run it locally
+
+You need Node.js, Redis, and a PostgreSQL database that accepts TLS connections.
 
 ```bash
-# development
-$ npm run start
-
-# watch mode
-$ npm run start:dev
-
-# production mode
-$ npm run start:prod
+git clone https://github.com/ahmadmalik0301/zehnify-backend.git
+cd zehnify-backend
+npm install
+cp .env.example .env
 ```
 
-## Run tests
+1. Fill in `.env`. The API won't start without the `DB_*` values, `REDIS_URL`, `AT_SECRET` and the Google sign-in keys. Chat needs `GEMINI_API_KEY`, and email needs the `MAIL_*` values.
+2. Replace `ca.pem` with the CA certificate of your own database. The API checks it on every connection.
+3. Start it:
 
 ```bash
-# unit tests
-$ npm run test
-
-# e2e tests
-$ npm run test:e2e
-
-# test coverage
-$ npm run test:cov
+npm run start:dev
 ```
 
-## Deployment
-
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+It listens on `http://localhost:3000` and creates its tables the first time it runs.
 
 ```bash
-$ npm install -g @nestjs/mau
-$ mau deploy
+npm test        # unit tests
+npm run build   # production build, then npm run start:prod
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+## Find your way around
 
-## Resources
+| Folder | What is in it |
+|---|---|
+| `src/auth` | Sign-up, sign-in, Google, JWT |
+| `src/chat` | Sessions, limits and the prompt for each type |
+| `src/treatment` | Treatment plans, assigned sessions, the doctor's routes |
+| `src/report` | Clinical reports and PDFs |
+| `src/mood` | Emotion snapshots and summaries |
+| `src/ai` | The Gemini client and usage tracking |
+| `src/job` | The email queue and its worker |
 
-Check out a few resources that may come in handy when working with NestJS:
+More detail:
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+- [API_DOCUMENTATION.md](./API_DOCUMENTATION.md): the endpoints, with example requests
+- [TREATMENT_FLOW.md](./TREATMENT_FLOW.md): the patient and doctor journey, and the states a plan goes through
+- [algo.md](./algo.md): how each part works, in pseudocode
 
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+Zehnify is a student project. It doesn't replace a doctor or an emergency service.
