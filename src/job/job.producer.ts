@@ -7,15 +7,6 @@ import { buildWelcomeEmailHtml } from './templates/welcome-email.template';
 export class JobService {
     constructor(@InjectQueue('email-queue') private emailQueue: Queue) { }
 
-    async sendEmail(to: string, subject: string, body: string) {
-        await this.emailQueue.add('send-email', {
-            to,
-            subject,
-            body,
-        });
-        return { message: 'Email job added to queue', to };
-    }
-
     async sendWelcomeEmail(
         to: string,
         firstName: string,

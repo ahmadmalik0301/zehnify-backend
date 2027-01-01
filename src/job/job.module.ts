@@ -1,6 +1,5 @@
 import { Module } from '@nestjs/common';
 import { BullModule } from '@nestjs/bullmq';
-import { JobController } from './job.controller';
 import { JobService } from './job.producer';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { EmailProcessor } from './job.processor';
@@ -34,7 +33,6 @@ function getRedisConnection(redisUrl: string) {
             name: 'email-queue',
         }),
     ],
-    controllers: [JobController],
     providers: [JobService, EmailProcessor],
     exports: [JobService],
 })

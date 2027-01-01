@@ -380,17 +380,12 @@ During active chat sessions, the frontend captures webcam frames every 3 seconds
 
 ## 9. Background Jobs
 
-### Send Email Job
-- **Endpoint:** `POST /jobs/email`
-- **Body:** `{ "to": "...", "subject": "...", "body": "..." }`
-
-Welcome emails are sent automatically on signup.
+Welcome emails are queued automatically on signup. No endpoint sends email.
 
 ---
 
 ## 10. Utility / Health
 - **GET `/`**: Returns a simple hello message.
-- **GET `/redis-test`**: Verifies Redis connectivity.
 
 ---
 
